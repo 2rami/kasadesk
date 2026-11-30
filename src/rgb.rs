@@ -24,15 +24,44 @@ pub type Color = [u8; 3];
 pub enum LightPart {
     Fan(usize),
     Gpu,
+    Speaker,
 }
 
 impl LightPart {
     pub fn name(self) -> &'static str {
-        match self { Self::Fan(i) => NAMES[i], Self::Gpu => "NEPTUNE" }
+        match self {
+            Self::Fan(i) => NAMES[i],
+            Self::Gpu => "NEPTUNE",
+            Self::Speaker => "Logitech G560",
+        }
     }
 
     fn spot(self) -> Option<&'static str> {
-        match self { Self::Fan(i) => SPOTS.get(i).copied(), Self::Gpu => Some("gpu") }
+        match self {
+            Self::Fan(i) => SPOTS.get(i).copied(),
+            Self::Gpu => Some("gpu"),
+            Self::Speaker => Some("speaker"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct SpeakerLight {
+    pub present: bool,
+    pub color: Option<Color>,
+    pub fixed: Option<Color>,
+}
+
+impl SpeakerLight {
+    fn parse(value: &Value) -> Self {
+        if value["present"] != true {
+            return Self::default();
+        }
+        Self {
+            present: true,
+            color: value["color"].as_str().and_then(parse_color),
+            fixed: value["fixed"].as_str().and_then(parse_color),
+        }
     }
 }
 
@@ -140,6 +169,7 @@ pub struct Snapshot {
     pub pump: Option<u32>,
     pub gpu: Option<f64>,
     pub gpu_light: Option<GpuLight>,
+    pub speaker: SpeakerLight,
     pub lcd: Option<image::RgbaImage>,
 }
 
@@ -189,6 +219,7 @@ impl Snapshot {
             pump: v["pump"].as_u64().and_then(|n| n.try_into().ok()),
             gpu: v["gpu"].as_f64(),
             gpu_light: GpuLight::parse(&v["gpu_light"]),
+            speaker: SpeakerLight::parse(&v["speaker"]),
             lcd,
         })
     }

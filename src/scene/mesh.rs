@@ -1,6 +1,7 @@
 //! 작업실의 책상와 기기 모형은 둥근 상자(`slab`)를 쌓아 짓는다. 길이 1 은 12.7cm 쯤이다(맥미니 19.7cm 가 1.55).
 //! 방은 배치(`Plan`)가 바뀔 때만 다시 짓고, 기기 모형은 종류마다 한 벌을 두고 자리(인스턴스)만 바꾼다.
 
+pub(super) mod g560;
 pub(super) mod y60;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -23,6 +24,9 @@ mod mat {
     pub const RGB: f32 = 16.0;
     pub const GPU_STRIP: f32 = 30.0;
     pub const DIFFUSER: f32 = 31.0;
+    pub const SPEAKER_LED: f32 = 192.0;
+    pub const SPEAKER_CLOTH: f32 = 193.0;
+    pub const SUBWOOFER_PORT: f32 = 194.0;
 }
 
 const GRAPHITE: [u8; 3] = [61, 74, 84];
@@ -50,6 +54,9 @@ pub enum Model {
     MiniM4,
     Monitor,
     Tower,
+    SpeakerLeft,
+    SpeakerRight,
+    Subwoofer,
 }
 
 pub const MODELS: [Model; 7] = [Model::Laptop, Model::Air, Model::Pro, Model::Mini, Model::MiniM4, Model::Monitor, Model::Tower];
@@ -61,11 +68,16 @@ impl Model {
         match self {
             Self::Laptop => "laptop", Self::Air => "air", Self::Pro => "pro", Self::Mini => "mini",
             Self::MiniM4 => "mini-m4", Self::Monitor => "display", Self::Tower => "case",
+            Self::SpeakerLeft => "g560-left", Self::SpeakerRight => "g560-right", Self::Subwoofer => "g560-subwoofer",
         }
     }
 
     pub fn parse(key: &str) -> Option<Self> {
         MODELS.into_iter().find(|m| m.key() == key)
+    }
+
+    pub fn is_satellite(self) -> bool {
+        matches!(self, Self::SpeakerLeft | Self::SpeakerRight)
     }
 
     /// 누름 판정·테두리 빛에 쓰는 겉 상자(모형 원점 기준 가운데와 반 크기).
@@ -76,6 +88,8 @@ impl Model {
             Model::Mini => (vec3(0.0, 0.2, 0.0), vec3(0.8, 0.22, 0.8)),
             Model::Monitor => (vec3(0.0, 2.0, -0.3), vec3(3.52, 2.0, 0.55)),
             Model::Tower => (vec3(0.0, 1.8, 0.0), vec3(1.62, 1.8, 0.88)),
+            Model::SpeakerLeft | Model::SpeakerRight => (Vec3::Y * g560::SATELLITE_HALF.y, g560::SATELLITE_HALF),
+            Model::Subwoofer => (Vec3::Y * g560::SUBWOOFER_HALF.y, g560::SUBWOOFER_HALF),
         }
     }
 
@@ -86,6 +100,7 @@ impl Model {
             Model::Mini | Model::MiniM4 => (vec3(0.0, 0.2, 0.32), vec2(2.4, 1.5), 0.0, 0.42),
             Model::Monitor => (vec3(0.0, 2.58, -0.4), vec2(6.7, 2.86), 0.0, 0.06),
             Model::Tower => (vec3(0.0, 1.8, 1.72), vec2(1.8, 3.6), 0.0, 0.2),
+            Model::SpeakerLeft | Model::SpeakerRight | Model::Subwoofer => unreachable!("speaker parts have no screen"),
         }
     }
 

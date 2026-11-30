@@ -12,6 +12,7 @@ use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 use kasa_gridview::GridRenderer;
 use winit::keyboard::KeyCode;
 
+use crate::rgb::LightPart;
 use crate::roster::{DeviceKind, Machine};
 use crate::text::{fit, Ui};
 use mesh::{Model, Plan};
@@ -33,6 +34,7 @@ const HOME_YAW: f32 = 0.13;
 const HOME_PITCH: f32 = 0.22;
 const LAPTOP_SLOT: f32 = 3.6;
 const DESKTOP_SLOT: f32 = 11.4;
+const Y60_SLOT: f32 = 15.4;
 
 type Point = (f32, f32);
 type Rect = (f32, f32, f32, f32);
@@ -189,7 +191,8 @@ impl Part {
         let library = catalog::library();
         let asset = library.resolve(machine, model);
         let bounds = asset.and_then(|i| library.assets[i].geometry.as_ref()).map(|g| (g.center, g.half));
-        Self { device, model, asset, bounds, position, main: model != Model::Tower }
+        let main = !matches!(model, Model::Tower | Model::SpeakerLeft | Model::SpeakerRight | Model::Subwoofer);
+        Self { device, model, asset, bounds, position, main }
     }
 
     fn asset(&self) -> Option<&'static catalog::Asset> {
@@ -238,10 +241,10 @@ impl Part {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pick { Screen(usize), Case(usize), Power(usize) }
+pub enum Pick { Screen(usize), Case(usize), Power(usize), Speaker(usize) }
 
 impl Pick {
-    fn index(self) -> usize { match self { Self::Screen(i) | Self::Case(i) | Self::Power(i) => i } }
+    fn index(self) -> usize { match self { Self::Screen(i) | Self::Case(i) | Self::Power(i) | Self::Speaker(i) => i } }
 }
 
 pub struct Layout {
@@ -258,20 +261,38 @@ impl Layout {
         let page_machines = &machines[first.min(machines.len())..machines.len().min(first + PAGE)];
         let catalog = catalog::library();
         let kinds: Vec<_> = page_machines.iter().map(|m| catalog.kind(m)).collect();
-        let slot = |kind| if kind == DeviceKind::Desktop { DESKTOP_SLOT } else { LAPTOP_SLOT };
+        let has_speakers = |i: usize| catalog.is_y60(catalog.resolve(&page_machines[i], Model::Tower));
+        let slot = |i| match kinds[i] {
+            DeviceKind::Desktop if has_speakers(i) => Y60_SLOT,
+            DeviceKind::Desktop => DESKTOP_SLOT,
+            _ => LAPTOP_SLOT,
+        };
         let on_desk: Vec<usize> = (0..page_machines.len()).filter(|&i| !kinds[i].on_rack()).collect();
         let minis: Vec<usize> = (0..page_machines.len()).filter(|&i| kinds[i].on_rack()).collect();
-        let desk_len = (1.3 + on_desk.iter().map(|&i| slot(kinds[i])).sum::<f32>() + 1.3).max(5.6);
+        let desk_len = (1.3 + on_desk.iter().copied().map(slot).sum::<f32>() + 1.3).max(5.6);
         let plan = Plan::new(desk_len, minis.len());
         let mut parts = Vec::new();
         let mut x = plan.desk_start();
         for &i in &on_desk {
-            let width = slot(kinds[i]);
+            let width = slot(i);
             let cx = x + width / 2.0;
             x += width;
             if kinds[i] == DeviceKind::Desktop {
-                parts.push(Part::new(i, &page_machines[i], Model::Monitor, vec3(cx - 1.90, mesh::DESK_Y, -0.3)));
-                parts.push(Part::new(i, &page_machines[i], Model::Tower, vec3(cx + 3.92, mesh::DESK_Y, -0.35)));
+                let monitor = Part::new(i, &page_machines[i], Model::Monitor, vec3(cx - 1.90, mesh::DESK_Y, -0.3));
+                let tower_offset = if has_speakers(i) {
+                    let (center, half) = monitor.bounds.unwrap_or_else(|| monitor.model.hull());
+                    let dx = half.x + mesh::g560::SATELLITE_HALF.x + 0.25;
+                    for (model, side) in [(Model::SpeakerLeft, -1.0), (Model::SpeakerRight, 1.0)] {
+                        let position = vec3(monitor.position.x + center.x + side * dx, mesh::DESK_Y + 0.024, 0.05);
+                        parts.push(Part::new(i, &page_machines[i], model, position));
+                    }
+                    parts.push(Part::new(i, &page_machines[i], Model::Subwoofer, vec3(cx + 4.8, 0.0, 1.35)));
+                    5.45
+                } else {
+                    3.92
+                };
+                parts.push(monitor);
+                parts.push(Part::new(i, &page_machines[i], Model::Tower, vec3(cx + tower_offset, mesh::DESK_Y, -0.35)));
             } else {
                 let model = match kinds[i] {
                     DeviceKind::Air => Model::Air,
@@ -290,7 +311,27 @@ impl Layout {
             parts.push(Part::new(i, &page_machines[i], Model::Monitor, vec3(x - 0.65, mesh::DESK_Y, -0.4)));
         }
         let devices = (0..page_machines.len()).map(|i| Device { index: first + i, highlight: 0.0, glow: 0.0, preview_visible: false }).collect();
-        Self { window, home: home_view(&plan, window), plan, devices, parts }
+        let mut home = home_view(&plan, window);
+        let subs = parts.iter().filter(|p| p.model == Model::Subwoofer);
+        if subs.clone().next().is_some() {
+            let frame = home.frame(window);
+            let back = home.direction();
+            let up = back.cross(Vec3::Y.cross(back).normalize());
+            let lowest = window.1 - BOTTOM - 10.0;
+            let half = mesh::g560::SUBWOOFER_HALF;
+            // Keep the floor unit above the footer without changing the usual desktops' framing.
+            let shift = subs.flat_map(|part| {
+                [-half.x, half.x].into_iter().flat_map(move |dx| {
+                    [-half.z, half.z].into_iter().map(move |dz| part.position + vec3(dx, 0.0, dz))
+                })
+            }).map(|p| {
+                let depth = (frame.camera - p).dot(back);
+                let units_per_pixel = 2.0 * depth * (FOV_Y * 0.5).tan() / window.1.max(1.0);
+                (frame.project(p).y - lowest).max(0.0) * units_per_pixel
+            }).fold(0.0, f32::max);
+            home.target -= up * shift;
+        }
+        Self { window, home, plan, devices, parts }
     }
 
     fn computer_asset(&self, device: usize) -> Option<&'static catalog::Asset> {
@@ -319,6 +360,10 @@ impl Layout {
         self.parts.iter().find(|p| p.device == device && p.main)
     }
 
+    fn accessory(&self, index: usize, model: Model) -> Option<&Part> {
+        self.parts.iter().find(|p| p.model == model && self.devices[p.device].index == index)
+    }
+
     fn device_of(&self, index: usize) -> Option<usize> {
         self.devices.iter().position(|d| d.index == index)
     }
@@ -332,7 +377,12 @@ impl Layout {
                 None if part.main && device.preview_visible => part.screen_box(),
                 None => return None,
             };
-            let pick = if part.model == Model::Tower { Pick::Case(device.index) } else { Pick::Screen(device.index) };
+            let pick = match part.model {
+                Model::Tower => Pick::Case(device.index),
+                Model::SpeakerLeft | Model::SpeakerRight => Pick::Speaker(device.index),
+                Model::Subwoofer => return None,
+                _ => Pick::Screen(device.index),
+            };
             ray.hit_box(part.position+lo, part.position+hi).map(|t| (t, pick))
         }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, index)| index)
     }
@@ -391,7 +441,7 @@ pub struct Room {
     pointer: Option<Point>,
     look: Vec2,
     free: Option<View>,
-    prior_rgb_view: Option<Option<View>>,
+    prior_rgb_view: Option<(Option<View>, Pick)>,
     movement: [bool; 4],
     dragging: Option<Point>,
     hovered: Option<usize>,
@@ -451,7 +501,7 @@ impl Room {
     }
 
     pub fn suspend(&mut self) {
-        *self = Self { free: self.prior_rgb_view.take().unwrap_or(self.free), ..Self::default() };
+        *self = Self { free: self.prior_rgb_view.take().map_or(self.free, |(view, _)| view), ..Self::default() };
     }
 
     fn home_frame(&self) -> Option<Frame> {
@@ -589,7 +639,7 @@ impl Room {
     }
 
     pub fn hit(&self) -> Option<usize> {
-        match self.pick(self.pointer?)? { Pick::Screen(i) => Some(i), Pick::Case(_) | Pick::Power(_) => None }
+        match self.pick(self.pointer?)? { Pick::Screen(i) => Some(i), Pick::Case(_) | Pick::Power(_) | Pick::Speaker(_) => None }
     }
 
     /// 그 기기로 다가가기 시작한다 — 다 다가가면 `take_arrival` 이 돌려준다.
@@ -674,39 +724,55 @@ impl Room {
             .or_else(|| towers.into_iter().next())
     }
 
-    pub fn light_hit(&self, index: usize, p: Point) -> Option<crate::rgb::LightPart> {
+    pub fn light_hit(&self, index: usize, p: Point) -> Option<LightPart> {
         let layout = self.layout.as_ref()?;
-        let part = layout.parts.iter().find(|p| p.model == Model::Tower && layout.devices[p.device].index == index)?;
         let frame = self.home_frame()?;
-        if layout.pick(&frame, p) != Some(Pick::Case(index)) {
-            return None;
+        match layout.pick(&frame, p)? {
+            Pick::Speaker(i) if i == index => Some(LightPart::Speaker),
+            Pick::Case(i) if i == index => {
+                let part = layout.accessory(index, Model::Tower)?;
+                let ray = frame.ray(p)?;
+                mesh::y60::light_hit(ray.origin - part.position, ray.direction)
+            }
+            _ => None,
         }
-        let ray = frame.ray(p)?;
-        mesh::y60::light_hit(ray.origin - part.position, ray.direction)
     }
 
-    pub fn rgb_view(&mut self, index: Option<usize>) {
+    pub fn rgb_view(&mut self, selection: Option<(usize, LightPart)>) {
         self.show_help = false;
         self.stop_navigation();
         self.tags.clear();
-        if let Some(index) = index {
-            if self.prior_rgb_view.is_some() {
-                return;
+        let Some((index, part)) = selection else {
+            if let Some((view, _)) = self.prior_rgb_view.take() {
+                self.free = view;
             }
-            let Some(l) = &self.layout else { return };
-            let Some(p) = l.parts.iter().find(|p| p.model == Model::Tower && l.devices[p.device].index == index) else { return };
-            let (center, half) = p.bounds.unwrap_or_else(|| p.model.hull());
-            let aspect = l.window.0 / l.window.1.max(1.0);
-            let framing = (half.y * 1.60).max(half.x * 1.90 / aspect);
-            let yaw = 0.065_f32;
-            let right = vec3(yaw.cos(), 0.0, -yaw.sin());
-            let shift = if l.window.0 > 580.0 { framing * aspect * (380.0 / l.window.0).min(0.58) } else { 0.0 };
-            self.prior_rgb_view = Some(self.free);
-            self.free =
-                Some(View { target: p.position + center - right * shift + Vec3::Y * 0.12, yaw, pitch: 0.10, half: framing });
-        } else if let Some(v) = self.prior_rgb_view.take() {
-            self.free = v;
+            return;
+        };
+        let focus = if part == LightPart::Speaker { Pick::Speaker(index) } else { Pick::Case(index) };
+        if self.prior_rgb_view.is_some_and(|(_, p)| p == focus) {
+            return;
         }
+        let Some(layout) = &self.layout else { return };
+        let aspect = layout.window.0 / layout.window.1.max(1.0);
+        let (target, half) = if part == LightPart::Speaker {
+            let Some(left) = layout.accessory(index, Model::SpeakerLeft) else { return };
+            let Some(right) = layout.accessory(index, Model::SpeakerRight) else { return };
+            let span = right.position.x - left.position.x + 2.0 * mesh::g560::SATELLITE_HALF.x;
+            let usable_width = if layout.window.0 > 580.0 {
+                (1.0 - 384.0 / layout.window.0).max(0.42)
+            } else { 1.0 };
+            let target = (left.position + right.position) * 0.5 + Vec3::Y * 0.75;
+            (target, 2.25_f32.max(span * 0.58 / (aspect * usable_width)))
+        } else {
+            let Some(case) = layout.accessory(index, Model::Tower) else { return };
+            let (center, half) = case.bounds.unwrap_or_else(|| case.model.hull());
+            (case.position + center + Vec3::Y * 0.12, (half.y * 1.60).max(half.x * 1.90 / aspect))
+        };
+        let pull = if layout.window.0 > 580.0 { (380.0 / layout.window.0).min(0.58) } else { 0.0 };
+        let yaw = 0.065_f32;
+        let right = vec3(yaw.cos(), 0.0, -yaw.sin());
+        self.prior_rgb_view = Some((self.prior_rgb_view.map_or(self.free, |(view, _)| view), focus));
+        self.free = Some(View { target: target - right * (half * aspect * pull), yaw, pitch: 0.10, half });
     }
 
     pub fn preview_targets(&self) -> &[(usize, f32)] {
@@ -820,6 +886,7 @@ impl Room {
         rgb: Option<(usize, &crate::rgb::Snapshot)>,
         editing: Option<(usize, crate::rgb::LightPart)>,
         gpu_color: Option<(usize, crate::rgb::Color)>,
+        speaker_color: Option<(usize, crate::rgb::Color)>,
         g: &mut GridRenderer,
         ui: &mut Ui,
         machines: &[Machine],
@@ -892,6 +959,7 @@ impl Room {
                     }
                     Pick::Case(_) => (None, "본체 조명 · LCD", rgb.is_some_and(|(i, snapshot)| i == index && snapshot.connected)),
                     Pick::Power(_) => (None, power.get(index).copied().unwrap_or("켜기"), live.get(index).copied().unwrap_or(false)),
+                    Pick::Speaker(_) => unreachable!("speaker satellites have no room tags"),
                 };
                 let tag = Tag { name, product, path, live: connected };
                 let (w, h) = tag.size(g, ui, focus);
@@ -917,17 +985,20 @@ impl Room {
             }
         }
 
-        if let Some((index, fan)) = editing {
-            if let Some(tower) = layout.parts.iter().find(|p| p.model == Model::Tower && layout.devices[p.device].index == index)
-            {
-                if let Some(at) = home.visible(tower.position + mesh::y60::part_center(fan)) {
-                    let label = fan.name();
-                    let width = ui.measure(g, label, 11.0, true) + 18.0;
-                    g.round_rect_stroke(at.x - 7.0, at.y - 7.0, 14.0, 14.0, 7.0, 1.5, [254, 211, 150, 245]);
-                    g.rect(at.x + 7.0, at.y - 0.75, 10.0, 1.5, [254, 211, 150, 245]);
-                    g.round_rect_fill(at.x + 16.0, at.y - 10.0, width, 20.0, 4.0, [26, 34, 38, 238]);
-                    ui.draw(g, at.x + 25.0, at.y - 5.6, label, 11.0, [254, 211, 150, 255], true);
-                }
+        if let Some((index, part)) = editing {
+            let marker = if part == LightPart::Speaker {
+                layout.accessory(index, Model::SpeakerRight)
+                    .map(|p| p.position + mesh::g560::FRONT_LIGHT * vec3(-1.0, 1.0, 1.0))
+            } else {
+                layout.accessory(index, Model::Tower).map(|p| p.position + mesh::y60::part_center(part))
+            };
+            if let Some(at) = marker.and_then(|point| home.visible(point)) {
+                let label = part.name();
+                let width = ui.measure(g, label, 11.0, true) + 18.0;
+                g.round_rect_stroke(at.x - 7.0, at.y - 7.0, 14.0, 14.0, 7.0, 1.5, [254, 211, 150, 245]);
+                g.rect(at.x + 7.0, at.y - 0.75, 10.0, 1.5, [254, 211, 150, 245]);
+                g.round_rect_fill(at.x + 16.0, at.y - 10.0, width, 20.0, 4.0, [26, 34, 38, 238]);
+                ui.draw(g, at.x + 25.0, at.y - 5.6, label, 11.0, [254, 211, 150, 255], true);
             }
         }
         self.weather_link = None;
@@ -999,7 +1070,7 @@ impl Room {
         let gpu = &mut self.gpu;
         let result = g.render_with_underlay(0.0, true, |device, queue, encoder, texture, target, format| {
             gpu.get_or_insert_with(|| gpu::RoomGpu::new(device, queue, format))
-                .draw(device, queue, encoder, texture, target, layout, &frame, previews, rgb, gpu_color);
+                .draw(device, queue, encoder, texture, target, layout, &frame, previews, rgb, gpu_color, speaker_color);
         });
         self.tags = tags;
         if self.keyboard.is_none() && self.dive.is_none() && self.dragging.is_none() {
@@ -1137,6 +1208,8 @@ mod tests {
             match part.model {
                 Model::Laptop | Model::Air | Model::Pro | Model::Monitor => assert_eq!(part.position.y, mesh::DESK_Y),
                 Model::Tower => assert_eq!(part.position.y, mesh::DESK_Y),
+                Model::SpeakerLeft | Model::SpeakerRight => assert!(part.position.y >= mesh::DESK_Y),
+                Model::Subwoofer => assert_eq!(part.position.y, 0.0),
                 Model::Mini | Model::MiniM4 => assert!(part.position.y > mesh::DESK_Y && part.position.x < layout.plan.desk.0),
             }
         }
@@ -1148,6 +1221,39 @@ mod tests {
                 assert!(p.y >= 78.0 && p.y <= 800.0 - BOTTOM, "{p}");
             }
         }
+    }
+
+    #[test]
+    fn y60_speaker_set_flanks_the_display_and_keeps_screen_selection_separate() {
+        let mut devices = machines(&[DeviceKind::Desktop, DeviceKind::Desktop]);
+        devices[0].rgb_owner = Some(("fixture".into(), "fixture".into()));
+        let mut room = Room::default();
+        room.reflow((1280.0, 800.0), &devices);
+        let layout = room.layout.as_ref().unwrap();
+        let display = layout.main_part(0).unwrap();
+        let left = layout.accessory(0, Model::SpeakerLeft).unwrap();
+        let right = layout.accessory(0, Model::SpeakerRight).unwrap();
+        let sub = layout.accessory(0, Model::Subwoofer).unwrap();
+        assert!(left.position.x < display.position.x && display.position.x < right.position.x);
+        assert!(left.position.y >= mesh::DESK_Y && right.position.y >= mesh::DESK_Y);
+        assert_eq!(sub.position.y, 0.0);
+        assert!(layout.accessory(1, Model::SpeakerLeft).is_none());
+        let frame = room.home_frame().unwrap();
+        let sub_front = sub.position + mesh::g560::SUBWOOFER_HALF.z * Vec3::Z;
+        assert!(frame.project(sub_front).y < layout.window.1 - BOTTOM);
+        for satellite in [left, right] {
+            let at = frame.project(satellite.position + satellite.bounds.unwrap().0);
+            let point = (at.x, at.y);
+            assert_eq!(room.pick(point), Some(Pick::Speaker(0)));
+            assert_eq!(room.light_hit(0, point), Some(LightPart::Speaker));
+            assert_eq!(room.light_hit(1, point), None);
+        }
+        room.rgb_view(Some((0, LightPart::Speaker)));
+        assert!(room.free.is_some());
+        room.rgb_view(Some((0, LightPart::Gpu)));
+        assert!(room.free.is_some());
+        room.rgb_view(None);
+        assert!(room.free.is_none());
     }
 
     #[test]

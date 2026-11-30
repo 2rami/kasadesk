@@ -174,6 +174,7 @@ pub(in crate::scene) fn part_center(part: LightPart) -> Vec3 {
     let at = match part {
         LightPart::Fan(i) => components::FANS[i].0,
         LightPart::Gpu => GPU_CENTER + Vec3::Z * GPU_HALF.z,
+        LightPart::Speaker => return Vec3::ZERO,
     };
     Quat::from_rotation_y(CASE_YAW) * at / 127.0
 }

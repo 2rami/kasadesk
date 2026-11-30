@@ -78,7 +78,7 @@ Windows의 `%LOCALAPPDATA%/kasaterm/desk`예요. 계정 기기 ID와 카사넷 �
 Wake-on-LAN 경로는 PC와 같은 LAN에서 쓰고, PC의 유선 랜과 펌웨어에서 WoL이 켜져 있어야 해요.
 집 밖에서 쓰는 기존 켜기 도구는 그 기기의 절대 경로로 연결해요.
 
-## Y60 조명과 Kraken LCD
+## Y60 · G560 조명과 Kraken LCD
 
 Windows PC에서 카사텀에 로그인하고 RGB Control을 실행해요. 다른 기기의 KasaDesk에서 같은 카사계정으로 로그인하면
 계정 명부에서 여섯 팬이 배치된 Y60을 찾아요. 이 연결에는 RGB를 지원하는 카사텀 호스트·관문·KasaDesk가 필요해요.
@@ -91,6 +91,14 @@ Windows PC에서 카사텀에 로그인하고 RGB Control을 실행해요. 다�
 집 PC에 저장하고 **효과 따르기**는 GPU 고정 색을 해제해요. 효과 대표색은 RGB Control이 제공하는 팬 채널 견본에서 계산해요.
 모니터 연동 소등과 장치 동기화 상태에 따라 저장된 색과 출력은 달라질 수 있어요.
 GPU 제어를 지원하는 계정 호스트가 연결돼야 저장할 수 있어요. 기존 팬 전용 연결에서도 색을 미리 볼 수 있어요.
+
+Y60이 놓인 책상에는 모니터 양옆에 Logitech G560 위성 스피커를, 책상 아래 바닥에 서브우퍼를 놓아요.
+Logitech의 치수와 제품 사진을 참고해 세 모형을 KasaDesk에서 직접 만들었어요.
+[Logitech G560](https://www.logitechg.com/ko-kr/shop/p/g560-rgb-gaming-speakers) · [공식 치수](https://support.logi.com/hc/en-us/articles/360024547394-G560-Gaming-Speaker-Technical-Specifications)
+
+**스피커** 탭을 열거나 위성 스피커를 누르면 G560의 현재 출력 색과 고정 색을 확인할 수 있어요.
+색상·밝기 막대, 색상표, HEX로 색을 골라 **색 적용**을 누르면 위성 두 대의 앞·뒤 조명에 같은 색을 고정해요.
+**효과 따르기**를 누르면 고정을 해제해요. G560이 연결되지 않았거나 스피커 상태를 보내지 않는 구형 브리지에서는 편집기가 비활성화돼요.
 
 **냉각 · LCD**에는 Kraken LCD 그림, 수온, 펌프와 선택한 팬 포트의 RPM, GPU 온도가 보여요. Tab과 Enter로 조작하고 Esc로 방에 돌아와요.
 

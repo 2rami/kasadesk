@@ -97,6 +97,14 @@ impl Catalog {
             indices.insert(key.clone(), assets.len());
             assets.push(Asset { name, model, geometry });
         }
+        for (model, geometry) in [
+            (Model::SpeakerLeft, super::mesh::g560::satellite(false)),
+            (Model::SpeakerRight, super::mesh::g560::satellite(true)),
+            (Model::Subwoofer, super::mesh::g560::subwoofer()),
+        ] {
+            indices.insert(model.key().into(), assets.len());
+            assets.push(Asset { name: "Logitech G560".into(), model, geometry: Some(geometry) });
+        }
         Ok(Self { assets, indices, manifest })
     }
 
@@ -128,7 +136,12 @@ impl Catalog {
     }
 
     pub fn resolve(&self, machine: &Machine, model: Model) -> Option<usize> {
-        let slot = match model { Model::Monitor => "display", Model::Tower => "case", _ => "computer" };
+        let slot = match model {
+            Model::Monitor => "display",
+            Model::Tower => "case",
+            Model::SpeakerLeft | Model::SpeakerRight | Model::Subwoofer => return self.indices.get(model.key()).copied(),
+            _ => "computer",
+        };
         let default_key = if model == Model::Monitor && self.kind(machine).on_rack() { "mini-display" } else { model.key() };
         let key = self.binding(machine, slot)
             .or_else(|| (model == Model::Tower && machine.rgb_owner.is_some()).then_some("hyte-y60"))

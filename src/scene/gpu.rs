@@ -23,7 +23,7 @@ struct Instance {
     glow: f32,
     preview: f32,
     rgb: f32,
-    gpu_color: [f32; 4],
+    part_color: [f32; 4],
 }
 
 #[repr(C)]
@@ -352,6 +352,7 @@ impl RoomGpu {
         previews: &[(usize, std::sync::Arc<crate::preview::Picture>)],
         rgb: Option<(usize, &crate::rgb::Snapshot)>,
         gpu_color: Option<(usize, crate::rgb::Color)>,
+        speaker_color: Option<(usize, crate::rgb::Color)>,
     ) {
         let size = texture.size();
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
@@ -440,7 +441,7 @@ impl RoomGpu {
             windows: [room_lo.x, room_hi.x, room_hi.y, layout.plan.side_window_end()],
         }));
         // 방 한 칸 + 모형 종류마다 줄 세운 기기 자리.
-        let mut data = vec![Instance { position: [0.0; 3], highlight: 0.0, glow: 0.0, preview: 0.0, rgb: 0.0, gpu_color: [0.0; 4] }];
+        let mut data = vec![Instance { position: [0.0; 3], highlight: 0.0, glow: 0.0, preview: 0.0, rgb: 0.0, part_color: [0.0; 4] }];
         self.far_detail.resize(layout.parts.len(), false);
         let mut batches = Vec::with_capacity(self.products.len());
         for index in 0..self.products.len() {
@@ -460,8 +461,15 @@ impl RoomGpu {
                     None => 2,
                 };
                 let preview = if part.main && screens[part.device].image[0] > 0.0 { (part.device+1) as f32 } else { 0.0 };
+                let part_color = if part.model == mesh::Model::Tower {
+                    gpu_color
+                } else if part.model.is_satellite() {
+                    speaker_color
+                } else {
+                    None
+                };
                 groups[group].push(Instance { position: part.position.to_array(), highlight: device.highlight, glow: device.glow,
-                    gpu_color: gpu_color.filter(|(i, _)| *i == device.index && part.model == mesh::Model::Tower)
+                    part_color: part_color.filter(|(i, _)| *i == device.index)
                         .map_or([0.0; 4], |(_, [r,g,b])| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]),
                     rgb:rgb.filter(|(i,_)|*i==device.index && part.model==mesh::Model::Tower).map_or(0.0,|(_,s)|if s.lcd.is_some(){2.0}else{1.0}), preview });
             }

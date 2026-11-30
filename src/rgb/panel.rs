@@ -73,6 +73,7 @@ enum Tab {
     #[default]
     Fans,
     Graphics,
+    Speaker,
     Cooling,
 }
 
@@ -174,10 +175,10 @@ impl Panel {
         changed
     }
     pub fn part(&self) -> LightPart {
-        if self.tab == Tab::Graphics {
-            LightPart::Gpu
-        } else {
-            LightPart::Fan(self.fan)
+        match self.tab {
+            Tab::Graphics => LightPart::Gpu,
+            Tab::Speaker => LightPart::Speaker,
+            _ => LightPart::Fan(self.fan),
         }
     }
 
@@ -197,6 +198,16 @@ impl Panel {
         } else {
             light.fixed.or(light.sample)
         }
+    }
+
+    pub fn speaker_color(&self) -> Option<Color> {
+        let data = self.data.as_ref()?;
+        if !data.speaker.present {
+            return None;
+        }
+        let preview = (self.open && self.tab == Tab::Speaker && self.edited)
+            .then(|| parse_color(&self.draft)).flatten();
+        preview.or(data.speaker.color)
     }
 
     pub fn paste_hex(&mut self, text: &str) {
@@ -252,6 +263,7 @@ impl Panel {
         let color = match self.part() {
             LightPart::Gpu => self.data.as_ref().and_then(|s| s.gpu_light.as_ref().and_then(|g| g.fixed.or(g.sample))),
             LightPart::Fan(_) => self.current().fixed.or(self.current().inner),
+            LightPart::Speaker => self.data.as_ref().and_then(|s| s.speaker.fixed.or(s.speaker.color)),
         };
         self.draft = hex(color.unwrap_or(PALETTE[6]));
         self.bright_color = None;
@@ -262,6 +274,7 @@ impl Panel {
         self.tab = match part {
             LightPart::Fan(i) => { self.fan = i; Tab::Fans }
             LightPart::Gpu => Tab::Graphics,
+            LightPart::Speaker => Tab::Speaker,
         };
         self.edited = false;
         self.typing = false;
@@ -283,9 +296,10 @@ impl Panel {
         self.hits.iter().any(|(r, _)| inside(*r, p))
     }
     fn ready(&self) -> bool {
-        self.data.as_ref().is_some_and(|s| s.connected && match self.part() {
-            LightPart::Fan(i) => s.fans[i].mapped,
-            LightPart::Gpu => s.gpu_light.as_ref().is_some_and(|g| g.controller),
+        self.data.as_ref().is_some_and(|s| match self.part() {
+            LightPart::Fan(i) => s.connected && s.fans[i].mapped,
+            LightPart::Gpu => s.connected && s.gpu_light.as_ref().is_some_and(|g| g.controller),
+            LightPart::Speaker => s.speaker.present,
         }) && !self.pending
     }
     fn activate(&mut self, act: Action) {
@@ -428,10 +442,12 @@ impl Panel {
                 }
             }
         } else if matches!(code, KeyCode::Space | KeyCode::Enter) {
-            if let Some(a) = self.focus {
+            if let Some(a) = self.focus.filter(|a| self.hits.iter().any(|(_, hit)| hit == a)) {
                 self.activate(a);
             }
-        } else if let Some(action @ (Action::Hue | Action::Brightness)) = self.focus {
+        } else if let Some(action @ (Action::Hue | Action::Brightness)) =
+            self.focus.filter(|a| self.hits.iter().any(|(_, hit)| hit == a))
+        {
             if matches!(code, KeyCode::ArrowLeft | KeyCode::ArrowRight) {
                 let c = parse_color(&self.draft).unwrap_or(PALETTE[6]);
                 let delta = if code == KeyCode::ArrowRight { 0.025 } else { -0.025 };
@@ -481,25 +497,31 @@ impl Panel {
         let pad = if compact { 13.0 } else { 20.0 };
         let l = x + pad;
         let iw = w - 2.0 * pad;
-        ui.draw(g, l, y + if compact { 10.0 } else { 20.0 }, "본체 조명", if compact { 18.0 } else { 23.0 }, TEXT, true);
+        let title = if self.tab == Tab::Speaker { "스피커 조명" } else { "본체 조명" };
+        ui.draw(g, l, y + if compact { 10.0 } else { 20.0 }, title, if compact { 18.0 } else { 23.0 }, TEXT, true);
         let close = (x + w - pad - 25.0, y + if compact { 6.0 } else { 16.0 }, 26.0, 26.0);
         center(g, ui, close, "×", 19.0, MUTED, false);
         self.hit(g, close, Action::Close);
+        let speaker_tab = self.tab == Tab::Speaker;
+        let connected = self.data.as_ref().is_some_and(|s| if speaker_tab { s.speaker.present } else { s.connected });
         let status = match (&self.data, &self.error) {
-            (Some(s), _) if s.connected => "연결됨",
+            (Some(_), _) if connected => "연결됨",
+            (Some(_), _) if speaker_tab => "미연결",
             (Some(_), _) => "허브 대기",
             (None, Some(_)) => "연결 끊김",
             _ if connection_hint.is_some() => "미연결",
             _ => "연결 중",
         };
-        let stat_col = if self.data.as_ref().is_some_and(|s| s.connected) { RAIN } else { AMBER };
+        let stat_col = if connected { RAIN } else { AMBER };
         fill(g, (close.0 - 65.0, close.1 + 10.0, 6.0, 6.0), 3.0, stat_col);
         ui.draw(g, close.0 - 53.0, close.1 + 6.0, status, 10.5, stat_col, true);
         let tab_y = y + if compact { 36.0 } else { 65.0 };
         let tab_h = if compact { 25.0 } else { 33.0 };
         fill(g, (l, tab_y, iw, tab_h), 6.0, [25, 31, 32, 255]);
-        for (i, (label, page)) in [("팬 조명", Tab::Fans), ("그래픽카드", Tab::Graphics), ("냉각 · LCD", Tab::Cooling)].into_iter().enumerate() {
-            let tab = (l + 2.0 + i as f32 * iw / 3.0, tab_y + 2.0, iw / 3.0 - 4.0, tab_h - 4.0);
+        let tabs = [("팬 조명", Tab::Fans), ("그래픽카드", Tab::Graphics), ("스피커", Tab::Speaker), ("냉각 · LCD", Tab::Cooling)];
+        let tab_w = iw / tabs.len() as f32;
+        for (i, (label, page)) in tabs.into_iter().enumerate() {
+            let tab = (l + 2.0 + i as f32 * tab_w, tab_y + 2.0, tab_w - 4.0, tab_h - 4.0);
             if self.tab == page {
                 fill(g, tab, 5.0, SURFACE);
             }
@@ -510,6 +532,7 @@ impl Panel {
         let area = (l, top, iw, h - (top - y) - pad);
         match self.tab {
             Tab::Graphics => self.graphics(g, ui, area, compact, connection_hint),
+            Tab::Speaker => self.speaker(g, ui, area, compact, connection_hint),
             _ if connection_hint.is_some() => {
                 ui.draw(g, l, top + 12.0, connection_hint.unwrap_or_default(), 12.0, MUTED, false);
             }
@@ -548,14 +571,8 @@ impl Panel {
             _ => "설정 확인 대기".to_owned(),
         };
         let card_y = info_y + if compact { 18.0 } else { 27.0 };
-        fill(g, (x, card_y, w, if compact { 27.0 } else { 40.0 }), 6.0, SURFACE);
-        let yy = card_y + if compact { 7.0 } else { 13.0 };
-        if let Some(c) = fixed.or_else(|| light.and_then(|v| v.sample)) {
-            fill(g, (x + 9.0, yy, 14.0, 14.0), 4.0, rgba(c));
-        } else {
-            outline(g, (x + 9.0, yy, 14.0, 14.0), 4.0, EDGE);
-        }
-        ui.draw(g, x + 32.0, yy, &mode, 12.0, TEXT, true);
+        let card = (x, card_y, w, if compact { 27.0 } else { 40.0 });
+        Self::color_status(g, ui, card, &mode, fixed.or_else(|| light.and_then(|v| v.sample)));
         let status = match light {
             _ if hint.is_some() => hint.unwrap_or_default(),
             None if data.is_some() => "이 연결은 GPU 조명을 지원하지 않아요",
@@ -569,6 +586,48 @@ impl Panel {
         let status_y = card_y + if compact { 30.0 } else { 50.0 };
         ui.draw(g, x, status_y, status, 11.5, MUTED, false);
         let bar_y = status_y + if compact { 16.0 } else { 26.0 };
+        self.color_controls(g, ui, (x, bar_y, w, y + h - bar_y), compact);
+    }
+
+    fn speaker(&mut self, g: &mut GridRenderer, ui: &mut Ui, (x, y, w, h): Rect, compact: bool, hint: Option<&str>) {
+        let light = self.data.as_ref().map(|s| s.speaker).filter(|s| s.present);
+        ui.draw(g, x, y, LightPart::Speaker.name(), if compact { 17.0 } else { 23.0 }, TEXT, true);
+        let info_y = y + if compact { 23.0 } else { 34.0 };
+        ui.draw(g, x, info_y, "LIGHTSYNC RGB · 위성 2대", 12.0, MUTED, false);
+        let mode = match light {
+            Some(v) => v.fixed.map_or_else(|| "효과 따르기".into(), |c| format!("고정 색   #{}", hex(c))),
+            None => "연결 안 됨".to_owned(),
+        };
+        let card_y = info_y + if compact { 18.0 } else { 27.0 };
+        let card = (x, card_y, w, if compact { 27.0 } else { 40.0 });
+        Self::color_status(g, ui, card, &mode, light.and_then(|v| v.color));
+        let status_y = card_y + if compact { 30.0 } else { 50.0 };
+        if let Some(light) = light {
+            let status = light.color.map_or_else(|| "현재 출력 색 없음".into(), |c| format!("현재 출력   #{}", hex(c)));
+            ui.draw(g, x, status_y, &status, 11.5, MUTED, false);
+            let bar_y = status_y + if compact { 16.0 } else { 26.0 };
+            self.color_controls(g, ui, (x, bar_y, w, y + h - bar_y), compact);
+        } else {
+            let status = self.error.as_deref().or(hint).unwrap_or("스피커 조명 상태를 받을 수 없어요");
+            ui.draw(g, x, status_y, status, 11.5, MUTED, false);
+            self.typing = false;
+            self.drag = None;
+        }
+    }
+
+    fn color_status(g: &mut GridRenderer, ui: &mut Ui, card: Rect, mode: &str, color: Option<Color>) {
+        fill(g, card, 6.0, SURFACE);
+        let (x, y, _, h) = card;
+        let yy = y + (h - 14.0) * 0.5;
+        if let Some(c) = color {
+            fill(g, (x + 9.0, yy, 14.0, 14.0), 4.0, rgba(c));
+        } else {
+            outline(g, (x + 9.0, yy, 14.0, 14.0), 4.0, EDGE);
+        }
+        ui.draw(g, x + 32.0, yy, mode, 12.0, TEXT, true);
+    }
+
+    fn color_controls(&mut self, g: &mut GridRenderer, ui: &mut Ui, (x, bar_y, w, h): Rect, compact: bool) {
         let bar_h = if compact { 16.0 } else { 21.0 };
         let draft = parse_color(&self.draft).unwrap_or(PALETTE[6]);
         for (i, (label, action)) in [("색상", Action::Hue), ("밝기", Action::Brightness)]
@@ -610,7 +669,7 @@ impl Panel {
             self.hit(g, bar, action);
         }
         let py = bar_y + bar_h + if compact { 6.0 } else { 10.0 };
-        self.editor(g, ui, (x, py, w, y + h - py), compact);
+        self.editor(g, ui, (x, py, w, bar_y + h - py), compact);
     }
 
     fn lights(&mut self, g: &mut GridRenderer, ui: &mut Ui, (x, y, w, h): Rect, compact: bool) {
@@ -681,7 +740,7 @@ impl Panel {
         if let Some(err) = &self.error {
             center(g, ui, reset, err, 11.0, AMBER, false);
         } else {
-            let preview = self.tab == Tab::Graphics && self.edited;
+            let preview = matches!(self.tab, Tab::Graphics | Tab::Speaker) && self.edited;
             let reset = if preview {
                 let revert = (x, reset.1, w*0.5, reset.3);
                 center(g, ui, revert, "미리보기 취소", 12.0, RAIN, false);
@@ -740,6 +799,35 @@ impl Panel {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn speaker_output_and_draft_follow_its_own_connection() {
+        let mut raw = json!({"connected":false,"fans": super::super::SPOTS.map(|s| json!({"spot":s}))});
+        let mut panel = Panel::default();
+        panel.choose(LightPart::Speaker);
+        for speaker in [None, Some(json!({"present":false, "color":"03a466", "fixed":"aa9900"}))] {
+            if let Some(speaker) = speaker {
+                raw["speaker"] = speaker;
+            }
+            panel.data = Some(Arc::new(Snapshot::parse(&raw).unwrap()));
+            assert!(!panel.ready());
+            assert_eq!(panel.speaker_color(), None);
+        }
+
+        raw["speaker"] = json!({"present":true,"color":"03a466","fixed":"aa9900"});
+        panel.data = Some(Arc::new(Snapshot::parse(&raw).unwrap()));
+        panel.choose(LightPart::Speaker);
+        assert!(panel.ready());
+        assert_eq!(panel.draft, "AA9900");
+        assert_eq!(panel.speaker_color(), Some([3, 164, 102]));
+        panel.activate(Action::Swatch(2));
+        assert_eq!(panel.speaker_color(), Some(PALETTE[2]));
+        assert_eq!(panel.data.as_ref().unwrap().speaker.color, Some([3, 164, 102]));
+        panel.activate(Action::Revert);
+        assert_eq!(panel.speaker_color(), Some([3, 164, 102]));
+        panel.close();
+        assert_eq!(panel.speaker_color(), Some([3, 164, 102]));
+    }
 
     #[test]
     fn gpu_preview_edits_do_not_overwrite_the_host_snapshot() {

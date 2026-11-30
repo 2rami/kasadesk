@@ -241,7 +241,7 @@ struct Vertex {
     @location(6) uv: vec2<f32>,
     @location(7) preview: f32,
     @location(8) rgb: f32,
-    @location(9) gpu_color: vec4f,
+    @location(9) part_color: vec4f,
 };
 
 struct Surface {
@@ -254,7 +254,7 @@ struct Surface {
     @location(6) uv: vec2<f32>,
     @location(7) @interpolate(flat) preview: f32,
     @location(8) @interpolate(flat) rgb: f32,
-    @location(9) @interpolate(flat) gpu_color: vec4f,
+    @location(9) @interpolate(flat) part_color: vec4f,
 };
 
 @vertex
@@ -282,7 +282,7 @@ fn project(v: Vertex) -> Surface {
             uv.x = 0.5 + asin(clamp((2.0*uv.x - 1.0)*panel.arc.x, -1.0, 1.0))*panel.arc.y;
         }
     }
-    return Surface(scene.clip_from_world * vec4<f32>(world, 1.0), world, v.normal, v.material, v.highlight, v.glow, uv, v.preview, v.rgb, v.gpu_color);
+    return Surface(scene.clip_from_world * vec4<f32>(world, 1.0), world, v.normal, v.material, v.highlight, v.glow, uv, v.preview, v.rgb, v.part_color);
 }
 
 fn lin(c: vec3<f32>) -> vec3<f32> {
@@ -358,6 +358,20 @@ fn shade(s: Surface) -> @location(0) vec4<f32> {
     let n = normalize(s.normal + vec3<f32>(0.0, 1e-5, 0.0));
     let uv_dx = dpdx(s.uv);
     let uv_dy = dpdy(s.uv);
+    if mode == 192.0 {
+        return out(select(light(s, n, base), lin(s.part_color.rgb), s.part_color.a > 0.5), 1.0);
+    }
+    if mode == 193.0 {
+        let strands = s.world.xy * 420.0;
+        let pitch = max(fwidth(strands.x), fwidth(strands.y));
+        let weave = sin(strands.x + strands.y) * cos(strands.x - strands.y);
+        return out(light(s, n, base * (1.0 + 0.16 * weave * (1.0 - smoothstep(0.65, 2.0, pitch)))), 1.0);
+    }
+    if mode == 194.0 {
+        let eye = normalize(scene.camera.xyz - s.world);
+        let rim = pow(1.0 - clamp(dot(n, eye), 0.0, 1.0), 3.0);
+        return out(light(s, n, base) * (1.0 + 0.7 * rim), 1.0);
+    }
     if mode >= BARE_SCREEN { return preview_color(u32(mode - BARE_SCREEN), s.uv, uv_dx, uv_dy); }
     if mode >= 32.0 {
         if mode >= 96.0 && s.preview > 0.5 {
@@ -414,7 +428,7 @@ fn shade(s: Surface) -> @location(0) vec4<f32> {
         return out(lamp * (0.84 + 0.40*s.glow), 1.0);
     }
     if mode == 30.0 {
-        return out(select(base, lin(s.gpu_color.rgb), s.gpu_color.a > 0.5) * (0.84 + 0.40*s.glow), 1.0);
+        return out(select(base, lin(s.part_color.rgb), s.part_color.a > 0.5) * (0.84 + 0.40*s.glow), 1.0);
     }
     if mode == 16.0 {
         return out(base * (0.84 + 0.40*s.glow), 1.0);

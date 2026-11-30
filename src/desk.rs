@@ -443,7 +443,7 @@ impl Desk {
                     None => "설정 필요",
                 }
             }).collect();
-            let painted = w.room.paint(&pictures, index.zip(snap.as_deref()), index.zip(w.rgb.open.then_some(w.rgb.part())), index.zip(w.rgb.gpu_color()), &mut w.gpu, &mut w.ui, &self.machines, &self.paths, &self.live, &power, &foot, self.app_alive, self.weather, |g, ui, size| {
+            let painted = w.room.paint(&pictures, index.zip(snap.as_deref()), index.zip(w.rgb.open.then_some(w.rgb.part())), index.zip(w.rgb.gpu_color()), index.zip(w.rgb.speaker_color()), &mut w.gpu, &mut w.ui, &self.machines, &self.paths, &self.live, &power, &foot, self.app_alive, self.weather, |g, ui, size| {
                 #[cfg(windows)]
                 if let Some((version, rect)) = update.as_mut().filter(|_| !w.rgb.open && !login.is_open()) {
                     *rect = Some(paint_update(g, ui, size.0, version));
@@ -542,17 +542,22 @@ impl Desk {
                 return;
             }
             if left && !w.rgb.open && !w.rgb.clickable(w.cursor) && !w.room.pointer_on_page(self.machines.len()) {
-                if let Some(crate::scene::Pick::Power(index)) = w.room.pick(w.cursor) {
+                use crate::scene::Pick;
+                if let Some(Pick::Power(index)) = w.room.pick(w.cursor) {
                     self.wake_machine(index);
                     return;
                 }
-                if let Some(crate::scene::Pick::Case(index)) = w.room.pick(w.cursor) {
-                    let fan = w.room.light_hit(index, w.cursor).unwrap_or(crate::rgb::LightPart::Fan(0));
+                if let Some(pick @ (Pick::Case(index) | Pick::Speaker(index))) = w.room.pick(w.cursor) {
+                    let part = if matches!(pick, Pick::Speaker(_)) {
+                        crate::rgb::LightPart::Speaker
+                    } else {
+                        w.room.light_hit(index, w.cursor).unwrap_or(crate::rgb::LightPart::Fan(0))
+                    };
                     let route = crate::rgb::Target::for_machine(&self.machines[index], self.session.get().as_ref(), self.rgb_config.as_ref());
                     w.rgb.discard_stale(route.as_ref());
                     w.rgb_machine = Some(self.machines[index].label.clone());
-                    w.rgb.choose(fan);
-                    w.room.rgb_view(Some(index));
+                    w.rgb.choose(part);
+                    w.room.rgb_view(Some((index, part)));
                     w.window.request_redraw();
                     return;
                 }
@@ -570,7 +575,7 @@ impl Desk {
                     }
                     if was_open || touched || w.rgb.open {
                         w.rgb_machine = w.rgb.open.then(|| self.machines[index].label.clone());
-                        w.room.rgb_view(w.rgb.open.then_some(index));
+                        w.room.rgb_view(w.rgb.open.then_some((index, w.rgb.part())));
                         w.window.request_redraw();
                         return;
                     }
@@ -720,7 +725,13 @@ impl Desk {
                             w.rgb.paste_hex(&value);
                         }
                     } else if let Some(code) = code {
+                        let part = w.rgb.part();
                         w.rgb.key(code, event.text.as_deref(), m.shift_key());
+                        if w.rgb.open && part != w.rgb.part() {
+                            if let Some(index) = w.room.rgb_index(&self.machines, self.rgb_config.as_deref(), w.rgb_machine.as_deref()) {
+                                w.room.rgb_view(Some((index, w.rgb.part())));
+                            }
+                        }
                     }
                     if !w.rgb.open {
                         w.rgb_machine = None;
@@ -738,7 +749,7 @@ impl Desk {
                     if let Some(i) = w.room.rgb_index(&self.machines, self.rgb_config.as_deref(), w.rgb_machine.as_deref()) {
                         w.rgb_machine = Some(self.machines[i].label.clone());
                         w.rgb.choose(crate::rgb::LightPart::Fan(0));
-                        w.room.rgb_view(Some(i));
+                        w.room.rgb_view(Some((i, w.rgb.part())));
                         w.window.request_redraw();
                         return;
                     }
