@@ -39,6 +39,7 @@ struct Scene {
     bench: [f32; 4],
     landscape: [f32; 4],
     windows: [f32; 4],
+    room_light: [f32; 4],
     screens: [PreviewScreen; PAGE],
     fan_colors: [[f32; 4]; 12],
 }
@@ -353,6 +354,7 @@ impl RoomGpu {
         rgb: Option<(usize, &crate::rgb::Snapshot)>,
         gpu_color: Option<(usize, crate::rgb::Color)>,
         speaker_color: Option<(usize, crate::rgb::Color)>,
+        room_light: [f32; 4],
     ) {
         let size = texture.size();
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
@@ -435,6 +437,7 @@ impl RoomGpu {
             lighting: [frame.day, frame.dusk, frame.indoor, frame.rain_time],
             weather: frame.weather,
             viewport: [size.width as f32, size.height as f32, 0.0, 0.0],
+            room_light,
             screens, fan_colors:rgb.map_or([[0.0;4];12],|(_,s)|s.lights()),
             bench: [left, right, mesh::DESK_Y, room_lo.z],
             landscape: [target.x, 12.0, room_lo.z, landscape_radius],

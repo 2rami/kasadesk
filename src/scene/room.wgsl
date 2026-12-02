@@ -14,6 +14,7 @@ struct Scene {
     bench: vec4<f32>,
     landscape: vec4<f32>,
     windows: vec4<f32>,
+    room_light: vec4f,
     screens: array<PreviewScreen,10>,
     fan_colors: array<vec4<f32>,12>,
 };
@@ -318,7 +319,8 @@ fn light(s: Surface, n: vec3<f32>, base: vec3<f32>) -> vec3<f32> {
     let sky_reflection = mix(blue * 0.045, gold * 0.23, sweep);
     let edge = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), 3.0);
     let metal = pow(max(dot(n, normalize(sun + view_dir)), 0.0), 36.0);
-    return base * (incident + accent() * spill * 1.8)
+    let hue_bounce = lin(scene.room_light.rgb) * scene.room_light.a * (0.22 + 0.12 * n.y);
+    return base * (incident + hue_bounce + accent() * spill * 1.8)
         + (sky_reflection + base * 0.16) * (0.12 + edge) + gold * metal * 0.20 * visibility;
 }
 

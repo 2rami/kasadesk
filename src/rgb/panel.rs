@@ -1,9 +1,13 @@
+mod rooms;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kasa_gridview::GridRenderer;
 use winit::keyboard::KeyCode;
 
+use super::hue::Controls;
+use rooms::RoomAction;
 use super::{hex, parse_color, Color, Target, Fan, LightPart, Session, Snapshot, Update, NAMES};
 use crate::text::Ui;
 
@@ -74,6 +78,7 @@ enum Tab {
     Fans,
     Graphics,
     Speaker,
+    Rooms,
     Cooling,
 }
 
@@ -82,6 +87,7 @@ enum Action {
     Open,
     Close,
     Tab(Tab),
+    Room(RoomAction),
     Revert,
     Fan(usize),
     Swatch(usize),
@@ -103,6 +109,10 @@ pub struct Panel {
     tab: Tab,
     fan: usize,
     pending: bool,
+    hue_state: Controls,
+    room_page: usize,
+    scene_list: bool,
+    visible_scenes: Vec<String>,
     submitted: Option<(LightPart, String)>,
     draft: String,
     edited: bool,
@@ -122,6 +132,7 @@ impl Panel {
         }
         self.session = None;
         self.target = target;
+        self.reset_rooms();
         self.generation = self.generation.wrapping_add(1);
         self.data = None;
         self.retry = None;
@@ -153,8 +164,11 @@ impl Panel {
         let changed = self.set_target(target);
         // Keep the draft while another window has focus, so a HEX value can be copied from it.
         if !active {
+            // A submitted edit belongs to the bridge even when focus moves to another window.
+            if self.pending || !self.hue_state.pending.is_empty() { return changed; }
             let suspended = self.session.take().is_some() || self.data.is_some();
             self.generation = 0;
+            self.reset_rooms();
             self.data = None;
             self.retry = None;
             self.pending = false;
@@ -174,6 +188,14 @@ impl Panel {
         }
         changed
     }
+    pub fn game_light(&self) -> [f32; 4] {
+        self.hue_state.game_light()
+    }
+
+    pub fn focused_part(&self) -> Option<LightPart> {
+        (self.open && self.tab != Tab::Rooms).then(|| self.part())
+    }
+
     pub fn part(&self) -> LightPart {
         match self.tab {
             Tab::Graphics => LightPart::Gpu,
@@ -232,10 +254,11 @@ impl Panel {
         if generation != self.generation || self.target.is_none() {
             return;
         }
-        match update.result {
-            Ok(data) => {
+        match update {
+            Update::Snapshot(mut data, applied) => {
+                self.replace_hue(std::mem::take(&mut data.hue));
                 self.error = None;
-                if update.applied {
+                if applied {
                     if self.submitted.take().is_some_and(|(fan, draft)| fan == self.part() && draft == self.draft) {
                         self.edited = false;
                     }
@@ -247,7 +270,15 @@ impl Panel {
                     self.load_color();
                 }
             }
-            Err(err) => {
+            Update::Hue(result) => {
+                let selected = self.hue_state.selected.clone();
+                self.hue_state.received(result);
+                self.check_room_selection(selected);
+            }
+            Update::Disconnected(err) => {
+                self.reset_rooms();
+                self.submitted = None;
+                self.drag = None;
                 self.data = None;
                 self.pending = false;
                 self.session = None;
@@ -283,6 +314,7 @@ impl Panel {
     }
     pub fn close(&mut self) {
         self.open = false;
+        self.hue_state.dragging = None;
         self.drag = None;
         self.focus = None;
         self.typing = false;
@@ -307,10 +339,13 @@ impl Panel {
             self.typing = false;
         }
         match act {
+            Action::Open if self.tab == Tab::Rooms => self.open = true,
             Action::Open => self.choose(self.part()),
+            Action::Room(action) => self.room_action(action),
             Action::Close => self.close(),
             Action::Tab(tab) => {
                 if self.tab != tab {
+                    self.focus = None;
                     self.tab = tab;
                     self.edited = false;
                     self.load_color();
@@ -345,6 +380,10 @@ impl Panel {
     fn adjust(&mut self, action: Action, value: f32) {
         let t = value.clamp(0.0, 1.0);
         let color = match action {
+            Action::Room(RoomAction::Slide(slider)) => {
+                self.adjust_room(slider, t);
+                return;
+            }
             Action::Hue => hue(t),
             Action::Brightness => {
                 let c = self
@@ -373,13 +412,16 @@ impl Panel {
     }
 
     pub fn end_slide(&mut self) {
+        if let Some(edit) = self.hue_state.dragging.take() {
+            self.send_room_edit(edit);
+        }
         self.drag = None;
     }
 
     pub fn click(&mut self, p: (f32, f32)) -> bool {
         self.drag = None;
         if let Some(&(r, a)) = self.hits.iter().find(|(r, _)| inside(*r, p)) {
-            if matches!(a, Action::Hue | Action::Brightness) {
+            if matches!(a, Action::Hue | Action::Brightness | Action::Room(RoomAction::Slide(_))) {
                 self.focus = Some(a);
                 self.drag = Some((r, a));
                 if a == Action::Brightness && parse_color(&self.draft).is_some_and(|v| v != [0; 3]) {
@@ -445,6 +487,16 @@ impl Panel {
             if let Some(a) = self.focus.filter(|a| self.hits.iter().any(|(_, hit)| hit == a)) {
                 self.activate(a);
             }
+        } else if let Some(Action::Room(RoomAction::Slide(slider))) =
+            self.focus.filter(|a| self.hits.iter().any(|(_, hit)| hit == a))
+        {
+            if matches!(code, KeyCode::ArrowLeft | KeyCode::ArrowRight) {
+                if let Some(room) = self.hue_state.selected_room() {
+                    let delta = if code == KeyCode::ArrowRight { 0.025 } else { -0.025 };
+                    self.adjust_room(slider, (slider.position(&room) + delta).clamp(0.0, 1.0));
+                    self.end_slide();
+                }
+            }
         } else if let Some(action @ (Action::Hue | Action::Brightness)) =
             self.focus.filter(|a| self.hits.iter().any(|(_, hit)| hit == a))
         {
@@ -485,7 +537,7 @@ impl Panel {
             return;
         }
         let compact = size.1 < 500.0;
-        let h = if compact { 276.0 } else { 427.0 };
+        let h = if self.tab == Tab::Rooms { (size.1 - 16.0).min(520.0) } else if compact { 276.0 } else { 427.0 };
         let w = 360.0_f32.min(size.0 - 20.0);
         let x = if size.0 < 550.0 { 10.0 } else { 24.0 };
         let y = ((size.1 - h) * 0.5).clamp(8.0, 140.0);
@@ -497,15 +549,16 @@ impl Panel {
         let pad = if compact { 13.0 } else { 20.0 };
         let l = x + pad;
         let iw = w - 2.0 * pad;
-        let title = if self.tab == Tab::Speaker { "스피커 조명" } else { "본체 조명" };
+        let title = match self.tab { Tab::Rooms => "Philips Hue", Tab::Speaker => "스피커 조명", _ => "본체 조명" };
         ui.draw(g, l, y + if compact { 10.0 } else { 20.0 }, title, if compact { 18.0 } else { 23.0 }, TEXT, true);
         let close = (x + w - pad - 25.0, y + if compact { 6.0 } else { 16.0 }, 26.0, 26.0);
         center(g, ui, close, "×", 19.0, MUTED, false);
         self.hit(g, close, Action::Close);
         let speaker_tab = self.tab == Tab::Speaker;
-        let connected = self.data.as_ref().is_some_and(|s| if speaker_tab { s.speaker.present } else { s.connected });
+        let connected = self.data.as_ref().is_some_and(|s| if self.tab == Tab::Rooms { self.hue_state.reported.ok } else if speaker_tab { s.speaker.present } else { s.connected });
         let status = match (&self.data, &self.error) {
             (Some(_), _) if connected => "연결됨",
+            (Some(_), _) if self.tab == Tab::Rooms => "연결 안 됨",
             (Some(_), _) if speaker_tab => "미연결",
             (Some(_), _) => "허브 대기",
             (None, Some(_)) => "연결 끊김",
@@ -518,7 +571,7 @@ impl Panel {
         let tab_y = y + if compact { 36.0 } else { 65.0 };
         let tab_h = if compact { 25.0 } else { 33.0 };
         fill(g, (l, tab_y, iw, tab_h), 6.0, [25, 31, 32, 255]);
-        let tabs = [("팬 조명", Tab::Fans), ("그래픽카드", Tab::Graphics), ("스피커", Tab::Speaker), ("냉각 · LCD", Tab::Cooling)];
+        let tabs = [("팬 조명", Tab::Fans), ("그래픽카드", Tab::Graphics), ("스피커", Tab::Speaker), ("방 조명", Tab::Rooms), ("냉각 · LCD", Tab::Cooling)];
         let tab_w = iw / tabs.len() as f32;
         for (i, (label, page)) in tabs.into_iter().enumerate() {
             let tab = (l + 2.0 + i as f32 * tab_w, tab_y + 2.0, tab_w - 4.0, tab_h - 4.0);
@@ -531,6 +584,7 @@ impl Panel {
         let top = tab_y + tab_h + if compact { 8.0 } else { 20.0 };
         let area = (l, top, iw, h - (top - y) - pad);
         match self.tab {
+            Tab::Rooms => self.rooms(g, ui, area, compact, connection_hint),
             Tab::Graphics => self.graphics(g, ui, area, compact, connection_hint),
             Tab::Speaker => self.speaker(g, ui, area, compact, connection_hint),
             _ if connection_hint.is_some() => {

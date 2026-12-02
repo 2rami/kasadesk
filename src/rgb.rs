@@ -1,3 +1,4 @@
+mod hue;
 mod panel;
 pub use panel::Panel;
 
@@ -8,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -170,6 +172,7 @@ pub struct Snapshot {
     pub gpu: Option<f64>,
     pub gpu_light: Option<GpuLight>,
     pub speaker: SpeakerLight,
+    pub hue: hue::Hue,
     pub lcd: Option<image::RgbaImage>,
 }
 
@@ -220,6 +223,7 @@ impl Snapshot {
             gpu: v["gpu"].as_f64(),
             gpu_light: GpuLight::parse(&v["gpu_light"]),
             speaker: SpeakerLight::parse(&v["speaker"]),
+            hue: hue::Hue::deserialize(&v["hue"]).unwrap_or_default(),
             lcd,
         })
     }
@@ -312,6 +316,7 @@ impl Pipe {
     }
 
     async fn request(&mut self, cfg: &Config, mut request: Value) -> Result<Value> {
+        let hue_write = request["op"] == "hue";
         request["v"] = 1.into();
         request["token"] = cfg.token.as_str().into();
         let mut line = serde_json::to_vec(&request)?;
@@ -328,6 +333,7 @@ impl Pipe {
                 if v["error"] == "unpaired" {
                     bail!("페어링을 다시 해 주세요")
                 }
+                if hue_write { return Ok(v); }
                 bail!("집 PC에서 RGB Control 실행 상태를 확인해 주세요")
             }
             Ok(v["data"].take())
@@ -337,12 +343,18 @@ impl Pipe {
     }
 }
 
-pub struct Update {
-    pub result: Result<Snapshot, String>,
-    pub applied: bool,
+pub enum Update {
+    Snapshot(Snapshot, bool),
+    Hue(Result<hue::Hue, String>),
+    Disconnected(String),
+}
+
+enum Write {
+    Color(&'static str, Option<Color>),
+    Hue(hue::Edit),
 }
 pub struct Session {
-    tx: mpsc::Sender<(&'static str, Option<Color>)>,
+    tx: mpsc::Sender<Write>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for Session {
@@ -352,20 +364,34 @@ impl Drop for Session {
 }
 impl Session {
     pub fn start(rt: &tokio::runtime::Handle, target: Target, notify: impl Fn(Update) + Send + Sync + 'static) -> Self {
-        let (tx, mut rx) = mpsc::channel::<(&'static str, Option<Color>)>(1);
+        let (tx, mut rx) = mpsc::channel::<Write>(32);
         let task = rt.spawn(async move {
             let run = async {
                 let mut channel = Channel::open(target)?;
+                let mut poll = true;
                 let mut applied = false;
                 loop {
-                    let data = channel.request(json!({"op":"snapshot"})).await?;
-                    notify(Update { result: Ok(Snapshot::parse(&data)?), applied });
-                    applied = false;
+                    if poll {
+                        let data = channel.request(json!({"op":"snapshot"})).await?;
+                        notify(Update::Snapshot(Snapshot::parse(&data)?, applied));
+                        applied = false;
+                    }
+                    poll = true;
                     match timeout(Duration::from_millis(1600), rx.recv()).await {
-                        Ok(Some((spot, color))) => {
+                        Ok(Some(Write::Color(spot, color))) => {
                             let reply = channel.request(json!({"op":"color","spot":spot,"color":color.map(hex)})).await?;
                             ensure!(reply["applied"] == true, "호스트가 색 저장을 확인하지 못했어요");
                             applied = true;
+                        }
+                        Ok(Some(Write::Hue(edit))) => {
+                            let reply = channel.request(edit.request()).await?;
+                            let result = if reply["applied"] == true {
+                                hue::Hue::deserialize(&reply["hue"]).map_err(|_| "방 조명 응답을 읽을 수 없어요".to_owned())
+                            } else {
+                                Err("방 조명 변경을 적용하지 못했어요".to_owned())
+                            };
+                            poll = result.is_err();
+                            notify(Update::Hue(result));
                         }
                         Ok(None) => return Ok::<_, anyhow::Error>(()),
                         Err(_) => {}
@@ -374,13 +400,16 @@ impl Session {
             }
             .await;
             if let Err(e) = run {
-                notify(Update { result: Err(e.to_string()), applied: false });
+                notify(Update::Disconnected(e.to_string()));
             }
         });
         Self { tx, task }
     }
+    fn hue(&self, edit: hue::Edit) -> bool {
+        self.tx.try_send(Write::Hue(edit)).is_ok()
+    }
     pub fn color(&self, part: LightPart, color: Option<Color>) -> bool {
-        part.spot().is_some_and(|spot| self.tx.try_send((spot, color)).is_ok())
+        part.spot().is_some_and(|spot| self.tx.try_send(Write::Color(spot, color)).is_ok())
     }
 }
 

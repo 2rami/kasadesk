@@ -887,6 +887,7 @@ impl Room {
         editing: Option<(usize, crate::rgb::LightPart)>,
         gpu_color: Option<(usize, crate::rgb::Color)>,
         speaker_color: Option<(usize, crate::rgb::Color)>,
+        room_light: [f32; 4],
         g: &mut GridRenderer,
         ui: &mut Ui,
         machines: &[Machine],
@@ -1070,7 +1071,7 @@ impl Room {
         let gpu = &mut self.gpu;
         let result = g.render_with_underlay(0.0, true, |device, queue, encoder, texture, target, format| {
             gpu.get_or_insert_with(|| gpu::RoomGpu::new(device, queue, format))
-                .draw(device, queue, encoder, texture, target, layout, &frame, previews, rgb, gpu_color, speaker_color);
+                .draw(device, queue, encoder, texture, target, layout, &frame, previews, rgb, gpu_color, speaker_color, room_light);
         });
         self.tags = tags;
         if self.keyboard.is_none() && self.dive.is_none() && self.dragging.is_none() {
