@@ -102,6 +102,7 @@ impl DeviceKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Machine {
     pub label: String,
+    pub display_name: Option<String>,
     pub kind: DeviceKind,
     pub model_id: Option<String>,
     /// 그 기기 `/version` 의 `kasanet`(`id`·`relay`·`addrs`·`screen`·`screen_node`).
@@ -112,6 +113,16 @@ pub struct Machine {
     pub account: Option<String>,
     /// 소유자와 관문이 모두 같아야 계정에서 확인한 팬 배치를 다시 쓸 수 있다.
     pub rgb_owner: Option<(String, String)>,
+}
+
+impl Machine {
+    pub fn display_name(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.label)
+    }
+
+    pub fn power_id(&self) -> Option<&str> {
+        self.account.as_deref().or_else(|| self.kasanet["id"].as_str())
+    }
 }
 
 /// 이번에 배운 것.
@@ -163,7 +174,7 @@ pub fn fetch(app: &str) -> Option<Snapshot> {
             let kind = DeviceKind::classify(&label, &version);
             let kasanet = version.get("kasanet")?.clone();
             let id = kasanet.get("id").and_then(Value::as_str);
-            (id.is_some() && id != own_id.as_deref()).then_some(Machine { label, kind, model_id: version["model"].as_str().map(str::to_owned), kasanet, fresh: true, account: None, rgb_owner: None })
+            (id.is_some() && id != own_id.as_deref()).then_some(Machine { label, display_name: None, kind, model_id: version["model"].as_str().map(str::to_owned), kasanet, fresh: true, account: None, rgb_owner: None })
         })
         .collect();
     Some(Snapshot { machines, app_alive: true, listed })
@@ -189,25 +200,6 @@ pub fn merge(fresh: Option<Snapshot>, cached: &[Machine]) -> Snapshot {
     snap
 }
 
-/// 관문 계정 기기를 덧댄다 — 본 앱 명부에도 있는 기기(같은 카사넷 id)는 그 줄에 관문 id 만 달고, 없는 기기는 관문 이름으로
-/// 더한다. 이름이 겹치면 관문 쪽에 「· 계정」을 붙여 가른다(보기 창은 이름으로 기기를 찾는다).
-pub fn with_account(snap: &mut Snapshot, account: Vec<Machine>) {
-    let id = |m: &Machine| m.kasanet.get("id").and_then(Value::as_str).map(str::to_string);
-    for mut a in account {
-        if let Some(local) = snap.machines.iter_mut().find(|m| id(m).is_some() && id(m) == id(&a)) {
-            local.account = a.account;
-            local.rgb_owner = a.rgb_owner;
-            if local.model_id.is_none() { local.model_id = a.model_id; }
-            continue;
-        }
-        if snap.machines.iter().any(|m| m.label == a.label) {
-            a.label = format!("{} · 계정", a.label);
-        }
-        snap.machines.push(a);
-    }
-    snap.machines.sort_by(|a, b| a.label.cmp(&b.label));
-}
-
 pub fn load(path: &PathBuf) -> Vec<Machine> {
     let Some(v) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
         return Vec::new();
@@ -220,7 +212,7 @@ pub fn load(path: &PathBuf) -> Vec<Machine> {
             let kind = m.get("kind").and_then(Value::as_str).and_then(DeviceKind::hint)
                 .unwrap_or_else(|| DeviceKind::classify(&label, &Value::Null));
             let kind = kind.with_label(&label);
-            Some(Machine { label, kind, model_id: m["model"].as_str().map(str::to_owned), kasanet: m.get("kasanet")?.clone(), fresh: false, account: None, rgb_owner: None })
+            Some(Machine { label, display_name: None, kind, model_id: m["model"].as_str().map(str::to_owned), kasanet: m.get("kasanet")?.clone(), fresh: false, account: None, rgb_owner: None })
         })
         .collect()
 }
@@ -239,7 +231,7 @@ mod tests {
     use super::*;
 
     fn m(label: &str, fresh: bool) -> Machine {
-        Machine { label: label.into(), model_id: None, kind: DeviceKind::Mini, kasanet: json!({ "id": label }), fresh, account: None, rgb_owner: None }
+        Machine { label: label.into(), display_name: None, model_id: None, kind: DeviceKind::Mini, kasanet: json!({ "id": label }), fresh, account: None, rgb_owner: None }
     }
 
     #[test]
@@ -252,15 +244,6 @@ mod tests {
         assert_eq!(DeviceKind::classify("회사", &json!({"model": "MacBookPro18,3"})), DeviceKind::Pro);
         assert_eq!(DeviceKind::classify("테스트 맥북 에어", &Value::Null), DeviceKind::Air);
         assert_eq!(DeviceKind::classify("Studio", &Value::Null), DeviceKind::Mini);
-    }
-
-    #[test]
-    fn account_machines_join_the_roster_by_kasanet_id() {
-        let mut snap = Snapshot { machines: vec![m("미니", true), m("집", true)], app_alive: true, listed: Vec::new() };
-        let acct = |label: &str, id: &str, gw: &str| Machine { kasanet: json!({ "id": id }), account: Some(gw.into()), ..m(label, true) };
-        with_account(&mut snap, vec![acct("nachoneko", "미니", "g1"), acct("집", "다른 집", "g2"), acct("노트북", "노트북", "g3")]);
-        let rows: Vec<(&str, Option<&str>)> = snap.machines.iter().map(|m| (m.label.as_str(), m.account.as_deref())).collect();
-        assert_eq!(rows, [("노트북", Some("g3")), ("미니", Some("g1")), ("집", None), ("집 · 계정", Some("g2"))]);
     }
 
     #[test]

@@ -363,6 +363,7 @@ mod tests {
             origin: "https://gateway.invalid".into(), account: "studio".into(), token: "fixture".into(), display: String::new(),
         };
         let machine = Machine {
+            display_name: None,
             label: "Studio PC".into(), kind: crate::roster::DeviceKind::Desktop, model_id: None,
             kasanet: Value::Null, fresh: true, account: Some("machine-id".into()),
             rgb_owner: Some((credential.origin.clone(), credential.account.clone())),

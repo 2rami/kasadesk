@@ -19,11 +19,11 @@ mod scene;
 mod text;
 mod theme;
 mod update;
+mod wake;
 mod weather;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -118,62 +118,66 @@ fn main() -> anyhow::Result<()> {
             let client = account::client();
             let me = net.id().to_string();
             let mut known = roster::load(&cache);
-            let mut gateway: Vec<roster::Machine> = Vec::new();
+            let mut account_rooms = Vec::new();
+            let mut revision = None;
             let mut gateway_at: Option<Instant> = None;
-            // 관문 기기 id → (마지막 시도, 등록됐나).
             let mut registered: HashMap<String, (Instant, bool)> = HashMap::new();
             let mut reported: Option<(Instant, bool)> = None;
             loop {
-                let mut snap = roster::merge(roster::fetch(&app), &known);
-                if snap.app_alive && snap.machines != known {
-                    roster::save(&cache, &snap.machines);
+                let (generation, account) = session.snapshot();
+                if revision != Some(generation) {
+                    revision = Some(generation);
+                    account_rooms.clear();
+                    gateway_at = None;
+                    registered.clear();
+                    reported = None;
                 }
-                known = snap.machines.clone();
-                let asked = session.refresh.swap(false, Ordering::AcqRel);
-                match session.get() {
-                    Some(cred) => {
-                        if asked || gateway_at.is_none_or(|t| t.elapsed() >= GATEWAY_EVERY) {
-                            match handle.block_on(account::machines(&client, &cred, &me)) {
-                                Ok(list) => {
-                                    gateway = list;
-                                    gateway_at = Some(Instant::now());
-                                }
-                                Err(account::Revoked) => {
-                                    eprintln!("[kasadesk] 관문이 로그인을 거절했다 — 로그아웃한다");
-                                    account::clear(&state);
-                                    session.set(None);
-                                    gateway.clear();
-                                    registered.clear();
-                                    reported = None;
-                                    let _ = proxy.send_event(desk::Ev::Revoked);
-                                }
+                let (machines, app_alive) = if let Some(cred) = account.as_ref() {
+                    if gateway_at.is_none_or(|at| at.elapsed() >= GATEWAY_EVERY) {
+                        let result = handle.block_on(account::machines(&client, cred, &account_rooms));
+                        if session.revision() != generation { continue; }
+                        gateway_at = Some(Instant::now());
+                        match result {
+                            Ok(list) => account_rooms = list,
+                            Err(account::RosterError::Unavailable) => {
+                                for machine in &mut account_rooms { machine.fresh = false; }
                             }
-                        }
-                        if reported.is_none_or(|(at, ok)| at.elapsed() >= if ok { REGISTER_EVERY } else { REGISTER_RETRY }) {
-                            reported = Some((Instant::now(), handle.block_on(account::report_ids(&client, &cred, &me))));
-                        }
-                        roster::with_account(&mut snap, gateway.clone());
-                        for gw in snap.machines.iter().filter_map(|m| m.account.clone()) {
-                            let due = registered.get(&gw).is_none_or(|(at, ok)| at.elapsed() >= if *ok { REGISTER_EVERY } else { REGISTER_RETRY });
-                            if due {
-                                let ok = handle.block_on(account::register(&client, &cred, &gw, &me)).is_some();
-                                registered.insert(gw, (Instant::now(), ok));
+                            Err(account::RosterError::Revoked) => {
+                                if let Some(rev) = session.clear_login(&state, Some(generation)) {
+                                    net.follow(&[]);
+                                    let _ = proxy.send_event(desk::Ev::Revoked(rev));
+                                }
+                                continue;
                             }
                         }
                     }
-                    None if asked => {
-                        gateway.clear();
-                        gateway_at = None;
-                        registered.clear();
-                        reported = None;
-                    }
-                    None => {}
-                }
-                net.follow(&snap.machines);
-                if proxy.send_event(desk::Ev::Roster { machines: snap.machines, app_alive: snap.app_alive }).is_err() {
+                    (account_rooms.clone(), false)
+                } else {
+                    let snap = roster::merge(roster::fetch(&app), &known);
+                    if snap.app_alive && snap.machines != known { roster::save(&cache, &snap.machines); }
+                    known = snap.machines.clone();
+                    (snap.machines, snap.app_alive)
+                };
+                if session.revision() != generation { continue; }
+                net.follow(&machines);
+                if proxy.send_event(desk::Ev::Roster { generation, machines, app_alive }).is_err() {
                     return;
                 }
-                std::thread::sleep(ROSTER_EVERY);
+                if let Some(cred) = account.as_ref().filter(|_| session.revision() == generation) {
+                    if reported.is_none_or(|(at, ok)| at.elapsed() >= if ok { REGISTER_EVERY } else { REGISTER_RETRY }) {
+                        reported = Some((Instant::now(), handle.block_on(account::report_ids(&client, cred, &me))));
+                    }
+                    registered.retain(|id, _| account_rooms.iter().any(|m| m.account.as_ref() == Some(id)));
+                    for id in account_rooms.iter().filter(|m| m.fresh && m.kasanet["view_id"].as_str() != Some(me.as_str()))
+                        .filter_map(|m| m.account.as_ref()) {
+                        if session.revision() != generation { break; }
+                        if registered.get(id).is_none_or(|(at, ok)| at.elapsed() >= if *ok { REGISTER_EVERY } else { REGISTER_RETRY }) {
+                            let ok = handle.block_on(account::register(&client, cred, id, &me)).is_some();
+                            registered.insert(id.clone(), (Instant::now(), ok));
+                        }
+                    }
+                }
+                session.wait_after(generation, ROSTER_EVERY);
             }
         })?;
     }

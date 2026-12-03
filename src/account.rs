@@ -28,18 +28,54 @@ const FILE: &str = "account.json";
 /// 창과 명부 일꾼이 같이 보는 로그인 — 자격과 「곧바로 다시 물어라」 표시.
 #[derive(Default)]
 pub struct Session {
-    pub cred: std::sync::Mutex<Option<Credential>>,
-    pub refresh: std::sync::atomic::AtomicBool,
+    current: std::sync::Mutex<(u64, Option<Credential>)>,
+    changed: std::sync::Condvar,
 }
 
 impl Session {
+    pub fn snapshot(&self) -> (u64, Option<Credential>) {
+        self.current.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub fn get(&self) -> Option<Credential> {
-        self.cred.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.snapshot().1
     }
 
     pub fn set(&self, c: Option<Credential>) {
-        *self.cred.lock().unwrap_or_else(|e| e.into_inner()) = c;
-        self.refresh.store(true, std::sync::atomic::Ordering::Release);
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        current.0 += 1;
+        current.1 = c;
+        self.changed.notify_all();
+    }
+
+    pub fn save_login(&self, state: &Path, c: Credential) -> std::io::Result<()> {
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        save(state, &c)?;
+        current.0 += 1;
+        current.1 = Some(c);
+        self.changed.notify_all();
+        Ok(())
+    }
+
+    pub fn clear_login(&self, state: &Path, expected: Option<u64>) -> Option<u64> {
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        if expected.is_some_and(|revision| revision != current.0) {
+            return None;
+        }
+        clear(state);
+        current.0 += 1;
+        current.1 = None;
+        self.changed.notify_all();
+        Some(current.0)
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.current.lock().unwrap_or_else(|e| e.into_inner()).0
+    }
+
+    pub fn wait_after(&self, revision: u64, timeout: Duration) {
+        let current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.changed.wait_timeout_while(current, timeout, |current| current.0 == revision));
     }
 }
 
@@ -338,33 +374,111 @@ fn decode(v: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// 관문이 자격을 거절했다(폐기·로그아웃) — 저장한 자격을 지울 때.
-pub struct Revoked;
+#[derive(Debug)]
+pub enum RosterError {
+    Revoked,
+    Unavailable,
+}
 
-/// 계정 기기 — 관문이 지금 붙어 있다고 아는 데스크톱과 그 카사넷 주소. 내 보기 앱 id 를 알리는 기기(이 컴퓨터의 본 앱)는 뺀다.
-pub async fn machines(client: &reqwest::Client, c: &Credential, me: &str) -> Result<Vec<Machine>, Revoked> {
-    let res = client.get(format!("{}/relay/account-machines", c.origin)).bearer_auth(&c.token).send().await;
-    let Ok(res) = res else { return Ok(Vec::new()) };
-    if res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(Revoked);
+pub fn valid_machine_id(id: &str) -> bool {
+    (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+async fn roster_json(client: &reqwest::Client, c: &Credential, route: &str) -> Result<Value, RosterError> {
+    let response = client.get(format!("{}/relay/{route}", c.origin)).bearer_auth(&c.token)
+        .send().await.map_err(|_| RosterError::Unavailable)?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(RosterError::Revoked);
     }
-    let v: Value = res.json().await.unwrap_or(Value::Null);
-    let mut out = Vec::new();
-    for m in v.get("machines").and_then(Value::as_array).into_iter().flatten() {
-        let (Some(id), Some(name)) = (m.get("id").and_then(Value::as_str), m.get("machine").and_then(Value::as_str)) else { continue };
-        let Some(version) = get_json(client, c, &format!("m/~{id}/version")).await else { continue };
-        let Some(kasanet) = version.get("kasanet").filter(|k| k.get("id").is_some()) else { continue };
-        if kasanet.get("view_id").and_then(Value::as_str) == Some(me) {
-            continue;
+    response.error_for_status().map_err(|_| RosterError::Unavailable)?
+        .json().await.map_err(|_| RosterError::Unavailable)
+}
+
+fn account_labels(registered: &Value, live: &Value) -> Result<std::collections::BTreeMap<String, String>, RosterError> {
+    let mut names = std::collections::BTreeMap::new();
+    for row in registered["devices"].as_array().ok_or(RosterError::Unavailable)? {
+        if row["kind"] != "desktop" { continue; }
+        let Some(id) = row["machine_id"].as_str().filter(|id| valid_machine_id(id)) else { continue };
+        let name = row["label"].as_str().map(str::trim).filter(|name| !name.is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)).unwrap_or(id);
+        names.insert(id.to_string(), name.to_string());
+    }
+    for row in live["machines"].as_array().ok_or(RosterError::Unavailable)? {
+        let Some(id) = row["id"].as_str().filter(|id| valid_machine_id(id)) else { continue };
+        let name = row["machine"].as_str().map(str::trim).filter(|name| !name.is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control)).unwrap_or(id);
+        names.entry(id.to_string()).or_insert_with(|| name.to_string());
+    }
+    Ok(names)
+}
+
+/// Registered desktops remain in the room when their uplink goes away.
+pub async fn machines(client: &reqwest::Client, c: &Credential, prior: &[Machine]) -> Result<Vec<Machine>, RosterError> {
+    let (registered, live, names) = tokio::join!(
+        roster_json(client, c, "devices"),
+        roster_json(client, c, "account-machines"),
+        shared_device_names(client, c),
+    );
+    let (registered, live) = (registered?, live?);
+    if registered["account"].as_str() != Some(c.account.as_str()) {
+        return Err(RosterError::Revoked);
+    }
+    let labels = account_labels(&registered, &live)?;
+    let live_ids: Vec<_> = live["machines"].as_array().into_iter().flatten()
+        .filter_map(|m| m["id"].as_str().filter(|id| labels.contains_key(*id))).collect();
+    let mut fetches = tokio::task::JoinSet::new();
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+    for id in live_ids {
+        let (client, c, id, permits) = (client.clone(), c.clone(), id.to_string(), permits.clone());
+        fetches.spawn(async move {
+            let _permit = permits.acquire_owned().await.ok()?;
+            let version = get_json(&client, &c, &format!("m/~{id}/version")).await?;
+            let has_rgb = version["kasadesk_rgb"] == true
+                && rgb_request(&client, &c, &id, &json!({"op":"capability"})).await
+                    .is_ok_and(|v| v["v"] == 1 && v["layout"] == "y60");
+            Some((id, version, has_rgb))
+        });
+    }
+    let mut versions = std::collections::HashMap::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(Some(result)) = tokio::time::timeout_at(deadline, fetches.join_next()).await {
+        if let Ok(Some((id, version, has_rgb))) = result { versions.insert(id, (version, has_rgb)); }
+    }
+    let mut collisions = std::collections::HashMap::<String, usize>::new();
+    for label in labels.values() { *collisions.entry(label.clone()).or_default() += 1; }
+    let mut out = Vec::with_capacity(labels.len());
+    for (id, mut label) in labels {
+        if collisions[&label] > 1 { label = format!("{label} · {id}"); }
+        let old = prior.iter().find(|m| m.account.as_deref() == Some(id.as_str()));
+        let mut machine = old.cloned().unwrap_or_else(|| Machine {
+            label: label.clone(), display_name: None, kind: DeviceKind::classify(&label, &Value::Null),
+            model_id: None, kasanet: Value::Null, fresh: false, account: Some(id.clone()), rgb_owner: None,
+        });
+        machine.label = label;
+        if let Some(names) = &names {
+            machine.display_name = names[&id].as_str().map(str::trim)
+                .filter(|name| !name.is_empty() && name.chars().count() <= 40 && !name.chars().any(char::is_control))
+                .map(str::to_owned);
         }
-        let kind = DeviceKind::classify(name, &version);
-        let has_rgb = version["kasadesk_rgb"] == true &&
-            rgb_request(client, c, id, &json!({"op":"capability"})).await
-                .is_ok_and(|v| v["v"] == 1 && v["layout"] == "y60");
-        let rgb_owner = has_rgb.then(|| (c.origin.clone(), c.account.clone()));
-        out.push(Machine { rgb_owner, label: name.to_string(), kind, model_id: version["model"].as_str().map(str::to_owned), kasanet: kasanet.clone(), fresh: true, account: Some(id.to_string()) });
+        machine.fresh = false;
+        if let Some((version, has_rgb)) = versions.remove(&id) {
+            machine.kind = DeviceKind::classify(&machine.label, &version);
+            machine.model_id = version["model"].as_str().map(str::to_owned).or(machine.model_id);
+            machine.kasanet = version.get("kasanet").cloned().unwrap_or(machine.kasanet);
+            machine.fresh = true;
+            machine.rgb_owner = has_rgb.then(|| (c.origin.clone(), c.account.clone()));
+        }
+        out.push(machine);
     }
+    out.sort_by(|a, b| a.label.cmp(&b.label));
     Ok(out)
+}
+
+async fn shared_device_names(client: &reqwest::Client, c: &Credential) -> Option<Value> {
+    let response = client.get(format!("{}/relay/account-sync", c.origin)).bearer_auth(&c.token)
+        .header("x-kasa-sync-keys", "device_names")
+        .timeout(Duration::from_secs(2)).send().await.ok()?.error_for_status().ok()?;
+    let data: Value = response.json().await.ok()?;
+    let settings = data["settings"].as_object()?;
+    Some(settings.get("device_names").cloned().unwrap_or(Value::Null))
 }
 
 pub async fn rgb_request(client: &reqwest::Client, c: &Credential, machine: &str, request: &Value) -> anyhow::Result<Value> {
@@ -465,5 +579,40 @@ mod gateway_tests {
         assert!(!own_authorize_url(new, "https://evil.example/relay/oauth/authorize/abc"));
         assert!(!own_authorize_url(new, "https://kasaterm.kasa.page.evil.example/relay/oauth/authorize/abc"));
         assert!(!own_authorize_url(new, "https://kasaterm.kasa.page/elsewhere"));
+    }
+}
+
+#[cfg(test)]
+mod roster_tests {
+    use super::*;
+
+    #[test]
+    fn account_roster_keeps_offline_desktops_and_ignores_viewer_logins() {
+        let devices = json!({"devices": [
+            {"kind":"desktop","machine_id":"home-pc","label":"집 PC","online":false},
+            {"kind":"desktop","machine_id":"office-pc","label":"작업실 PC","online":true},
+            {"kind":"phone","machine_id":"viewer-install","label":"KasaDesk"}
+        ]});
+        let live = json!({"machines":[
+            {"id":"office-pc","machine":"이 기기에서 붙인 별명"}
+        ]});
+        let labels = account_labels(&devices, &live).unwrap();
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels["home-pc"], "집 PC");
+        assert_eq!(labels["office-pc"], "작업실 PC");
+        assert!(!labels.contains_key("viewer-install"));
+    }
+
+    #[test]
+    fn delayed_rejection_cannot_sign_out_the_new_account() {
+        let session = Session::default();
+        let credential = |account: &str| Credential {
+            account: account.into(), display: account.into(), origin: "fixture".into(), token: "fixture".into(),
+        };
+        session.set(Some(credential("first")));
+        let previous = session.revision();
+        session.set(Some(credential("second")));
+        assert!(session.clear_login(Path::new("unused"), Some(previous)).is_none());
+        assert_eq!(session.get().unwrap().account, "second");
     }
 }

@@ -102,7 +102,7 @@ impl Catalog {
 
     fn binding<'a>(&'a self, machine: &Machine, slot: &str) -> Option<&'a str> {
         let bindings = &self.manifest["devices"];
-        [machine.kasanet.get("id").and_then(Value::as_str), Some(machine.label.as_str()), machine.model_id.as_deref()]
+        [machine.kasanet["id"].as_str(), machine.account.as_deref(), Some(machine.label.as_str()), machine.model_id.as_deref()]
             .into_iter().flatten().find_map(|id| bindings[id][slot].as_str())
     }
 
@@ -222,6 +222,7 @@ mod tests {
             manifest: json!({"devices":{"pc-id":{"display":"monitor","case":"case"}}}),
         };
         let machine = Machine {
+            display_name: None,
             label: "renamed machine".into(), kind: DeviceKind::Mini, model_id: None,
             kasanet: json!({"id":"pc-id"}), fresh: false, account: None, rgb_owner: None,
         };

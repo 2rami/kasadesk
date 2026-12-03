@@ -157,6 +157,14 @@ fn panels(m: &mut Mesh) {
 
 const CASE_YAW: f32 = -0.68;
 
+pub(in crate::scene) fn power_center() -> Vec3 {
+    let normal = vec3(1.0, 0.0, 1.0).normalize();
+    let rim = outline(0.0, 31.5);
+    let at = (rim[2] + rim[3]) * 0.5 + normal * 0.48;
+    Quat::from_rotation_y(CASE_YAW) * at / 127.0
+}
+
+
 use crate::rgb::LightPart;
 
 const GPU_CENTER: Vec3 = Vec3::new(-85.8, 129.0, 62.0);

@@ -69,7 +69,12 @@ impl Net {
         let _rt = self.handle.enter();
         let mut paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
         paths.retain(|label, _| machines.iter().any(|m| &m.label == label));
+        let own = self.id().to_string();
         for m in machines {
+            if m.kasanet["view_id"].as_str() == Some(own.as_str()) {
+                paths.remove(&m.label);
+                continue;
+            }
             let p = paths.entry(m.label.clone()).or_default();
             p.screen = m.kasanet.get("screen").and_then(Value::as_bool).unwrap_or(false);
             let service = m.kasanet.get("screen_node").and_then(peer::addr_from_json).filter(|a| a.id != self.id());

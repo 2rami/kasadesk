@@ -238,10 +238,10 @@ impl Part {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pick { Screen(usize), Case(usize) }
+pub enum Pick { Screen(usize), Case(usize), Power(usize) }
 
 impl Pick {
-    fn index(self) -> usize { match self { Self::Screen(i) | Self::Case(i) => i } }
+    fn index(self) -> usize { match self { Self::Screen(i) | Self::Case(i) | Self::Power(i) => i } }
 }
 
 pub struct Layout {
@@ -526,7 +526,19 @@ impl Room {
         if let Some(&(_, index)) = self.tags.iter().find(|(r, _)| contains(*r, p)) {
             return Some(index);
         }
-        self.layout.as_ref()?.pick(&self.home_frame()?, p)
+        let layout = self.layout.as_ref()?;
+        let frame = self.home_frame()?;
+        let pick = layout.pick(&frame, p)?;
+        if let Pick::Case(index) = pick {
+            let power_center = layout.parts.iter()
+                .find(|part| part.model == Model::Tower && layout.devices[part.device].index == index
+                    && catalog::library().is_y60(part.asset))
+                .and_then(|part| frame.visible(part.position + mesh::y60::power_center()));
+            if power_center.is_some_and(|at| at.distance_squared(vec2(p.0, p.1)) <= 64.0) {
+                return Some(Pick::Power(index));
+            }
+        }
+        Some(pick)
     }
 
     fn select(&mut self, selected: Option<usize>) -> bool {
@@ -577,7 +589,7 @@ impl Room {
     }
 
     pub fn hit(&self) -> Option<usize> {
-        match self.pick(self.pointer?)? { Pick::Screen(i) => Some(i), Pick::Case(_) => None }
+        match self.pick(self.pointer?)? { Pick::Screen(i) => Some(i), Pick::Case(_) | Pick::Power(_) => None }
     }
 
     /// 그 기기로 다가가기 시작한다 — 다 다가가면 `take_arrival` 이 돌려준다.
@@ -813,6 +825,7 @@ impl Room {
         machines: &[Machine],
         paths: &[String],
         live: &[bool],
+        power: &[&str],
         foot: &str,
         app_alive: bool,
         weather: crate::weather::Weather,
@@ -847,12 +860,21 @@ impl Room {
         if calm > 0.0 && editing.is_none() {
             // 고른 기기 먼저 제자리에, 나머지는 겹치면 위로 비켜 쌓는다 — 이름을 접지 않는다.
             let mut anchors: Vec<_> = layout.anchors(&home).into_iter()
-                .map(|(i, p)| (Pick::Screen(i), p, machines[i].label.as_str())).collect();
+                .map(|(i, p)| (Pick::Screen(i), p, machines[i].display_name())).collect();
             for part in layout.parts.iter().filter(|p| p.model == Model::Tower) {
                 if let Some(asset) = part.asset() {
                     let where_ = if asset.geometry.is_none() { Vec3::Y * 0.5 } else { part.top() };
                     let Some(at) = home.visible(part.position + where_) else { continue };
                     anchors.push((Pick::Case(layout.devices[part.device].index), at, &asset.name));
+                }
+                let index = layout.devices[part.device].index;
+                let point = if catalog::library().is_y60(part.asset) {
+                    mesh::y60::power_center()
+                } else {
+                    part.top()
+                };
+                if let Some(at) = home.visible(part.position + point) {
+                    anchors.push((Pick::Power(index), at, "전원"));
                 }
             }
             anchors.sort_by(|a, b| (Some(b.0.index()) == self.selected).cmp(&(Some(a.0.index()) == self.selected)).then(b.1.y.total_cmp(&a.1.y)));
@@ -869,6 +891,7 @@ impl Room {
                         (product, paths[index].as_str(), live.get(index).copied().unwrap_or(false))
                     }
                     Pick::Case(_) => (None, "본체 조명 · LCD", rgb.is_some_and(|(i, snapshot)| i == index && snapshot.connected)),
+                    Pick::Power(_) => (None, power.get(index).copied().unwrap_or("켜기"), live.get(index).copied().unwrap_or(false)),
                 };
                 let tag = Tag { name, product, path, live: connected };
                 let (w, h) = tag.size(g, ui, focus);
@@ -1072,6 +1095,7 @@ mod tests {
 
     fn machines(kinds: &[DeviceKind]) -> Vec<Machine> {
         kinds.iter().enumerate().map(|(i, &kind)| Machine {
+            display_name: None,
             label: format!("fixture-{i}"),
             model_id: None,
             kind,
@@ -1206,9 +1230,13 @@ mod tests {
         };
         let tower = projected(Model::Tower);
         let monitor = projected(Model::Monitor);
-        room.tags = vec![((40.0, 120.0, 80.0, 30.0), Pick::Case(0)), ((200.0, 120.0, 80.0, 30.0), Pick::Screen(0))];
+        room.tags = vec![
+            ((40.0, 120.0, 80.0, 30.0), Pick::Case(0)),
+            ((120.0, 160.0, 70.0, 30.0), Pick::Power(0)),
+            ((200.0, 120.0, 80.0, 30.0), Pick::Screen(0)),
+        ];
         for (point, wanted) in [(tower, Pick::Case(0)), ((60.0, 130.0), Pick::Case(0)),
-            (monitor, Pick::Screen(0)), ((220.0, 130.0), Pick::Screen(0))] {
+            ((140.0, 170.0), Pick::Power(0)), (monitor, Pick::Screen(0)), ((220.0, 130.0), Pick::Screen(0))] {
             room.pointer(Some(point));
             assert_eq!(room.pick(point), Some(wanted));
             assert_eq!(room.hit(), (wanted == Pick::Screen(0)).then_some(0));

@@ -10,7 +10,7 @@
   구형 Windows 화면 서비스가 원본 H.264 영상을 보내면 최대 3840×2160(세로 화면 포함)까지 받아 해당 미리보기 크기로 줄여요. 화면 기록 권한이 뒤늦게 허용되면 방에 보이는 기기는 거절 후 60초가 지난 다음 다시 연결해요.
 - 원격 영상 위아래에 검은 여백이 있을 때, 영상 안에서 포인터를 위로 밀면 원격 화면의 첫 줄에, 아래로 밀면 마지막 줄에 붙어요. 원격 메뉴 막대나 독을 열고 다시 영상 쪽으로 움직여 항목을 선택해요. KasaDesk 상단 버튼을 쓰려면 해당 버튼 아래에서 영상 상단에 닿은 뒤 계속 위로 미세요. **조작 중**을 눌러 보기 모드로 바꾸면 여백도 자유롭게 오갈 수 있어요.
 - 오른쪽 위 계정 버튼에서 표시 이름·계정 ID와 현재 목록의 계정 기기 수를 확인해요. 로그아웃은 계정 메뉴에서 따로 선택해요. 오른쪽 아래 **조작법**에서 이동 키를 확인할 수 있어요.
-- 기기 목록은 이 기기 카사텀에서 받고, 카사텀이 없는 컴퓨터에서는 계정으로 로그인해 받아요.
+- 같은 카사계정으로 로그인하면 계정에 등록된 PC와 맥이 표시돼요. 꺼져 있거나 연결이 끊긴 기기는 오프라인으로 남아요. 로그인 전에는 이 기기의 카사텀 명부를 써요.
 - 보내는 쪽 카사텀은 이 앱의 키를 「보기 전용」으로만 받아요 — 화면만 보이고 포트 돌리기는 못 열어요.
 
 설계와 규약은 카사텀 문서 [`docs/screen-service-split.md`](https://github.com/2rami/kasaterm/blob/main/docs/screen-service-split.md)
@@ -43,7 +43,7 @@ Blender의 실행 경로는 `--blender`로 지정할 수 있어요. 모델 폴�
 Windows에서 `%LOCALAPPDATA%/KasaDesk/Models`예요. `KASADESK_MODEL_DIR`을 지정하면 앱과 준비 스크립트가 그 폴더를 써요.
 
 앱은 기기가 보고한 모델 식별자로 제품을 찾아요. 조립 PC처럼 식별자만으로 제품을 알 수 없으면 모델 폴더의
-`bindings.json`에 카사넷 기기 ID 또는 명부 이름으로 연결할 수 있어요. 예를 들어 아래 설정은 한 PC에 Dell 모니터와 HYTE 케이스를 연결해요.
+`bindings.json`에 카사넷·계정 기기 ID 또는 명부 이름으로 연결할 수 있어요. 예를 들어 아래 설정은 한 PC에 Dell 모니터와 HYTE 케이스를 연결해요.
 `hyte-y60`은 제조사 치수와 제품 사진을 참고해 KasaDesk에서 직접 만든 Snow White 모형이에요. 유리 세 면을 통해 보이는
 부품도 직접 모델링했어요. NZXT N7 Z790에 G.SKILL Trident Z5 RGB 두 개를 꽂고, Kraken Elite 360 RGB White(2023)의
 원형 LCD와 상단 360mm 라디에이터를 연결했어요. 수직으로 세운 Colorful iGame RTX 4070 Ti Neptune은 측면 240mm 라디에이터를 써요.
@@ -58,6 +58,25 @@ Windows에서 `%LOCALAPPDATA%/KasaDesk/Models`예요. `KASADESK_MODEL_DIR`을 �
   "작업용 맥북": { "computer": "m4" }
 }
 ```
+
+## 본체 전원
+
+3D 방에서 본체 전원 버튼이나 **전원** 칩을 누르면 연결된 켜기 경로로 신호를 보내요.
+화면 서비스에 연결되면 전원 칩에 **연결됨**이 표시돼요.
+
+상태 폴더의 `wake.json`에 기기 ID별로 전원을 연결해요.
+상태 폴더는 Mac의 `~/Library/Application Support/kasaterm/desk`,
+Windows의 `%LOCALAPPDATA%/kasaterm/desk`예요. 계정 기기 ID와 카사넷 노드 ID를 쓸 수 있어요.
+
+```json
+{
+  "desktop-id": { "mac": "02:11:22:33:44:55", "broadcast": "192.168.1.255" },
+  "another-desktop-id": { "program": "/absolute/path/to/wake-pc", "args": ["on"] }
+}
+```
+
+Wake-on-LAN 경로는 PC와 같은 LAN에서 쓰고, PC의 유선 랜과 펌웨어에서 WoL이 켜져 있어야 해요.
+집 밖에서 쓰는 기존 켜기 도구는 그 기기의 절대 경로로 연결해요.
 
 ## Y60 조명과 Kraken LCD
 

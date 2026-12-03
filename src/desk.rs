@@ -43,7 +43,8 @@ pub enum Ev {
     Rgb(WindowId, u64, crate::rgb::Update),
     /// 그 기기를 연다(None 이면 고르기 창).
     Open(Option<String>),
-    Roster { machines: Vec<Machine>, app_alive: bool },
+    Roster { generation: u64, machines: Vec<Machine>, app_alive: bool },
+    PowerResult { generation: u64, id: String, sent: bool },
     /// 로그인이 끝났다(성공이면 자격).
     Login(Result<Credential, String>),
     /// 처음 보는 Google·GitHub 신원 — 새 계정이냐 기존 계정에 잇기냐를 물어야 한다.
@@ -52,7 +53,7 @@ pub enum Ev {
     Providers(Vec<String>),
     Profile(Credential, account::Profile),
     /// 관문이 자격을 거절했다(폐기·다른 곳에서 로그아웃) — 명부 일꾼이 이미 지웠다.
-    Revoked,
+    Revoked(u64),
     /// 맥 Caps Lock — winit 이 키로 안 넘겨 AppKit 감시가 보낸다.
     #[cfg(target_os = "macos")]
     CapsLock,
@@ -119,6 +120,9 @@ impl Win {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PowerState { Sending, Sent, Failed }
+
 pub struct Desk {
     // On macOS cloning a native proxy registers a run-loop source and wakes the loop.
     proxy: Arc<EventLoopProxy<Ev>>,
@@ -137,6 +141,8 @@ pub struct Desk {
     session: Arc<Session>,
     state: std::path::PathBuf,
     login: Login,
+    power_routes: crate::wake::Routes,
+    power_states: HashMap<String, (Instant, PowerState)>,
     rgb_config: Option<Arc<crate::rgb::Config>>,
     /// 받아 둔 새 판과 그 칩 자리(그린 뒤에 생긴다).
     #[cfg(windows)]
@@ -150,6 +156,7 @@ impl Desk {
     pub fn new(proxy: EventLoopProxy<Ev>, net: Arc<Net>, open: Option<String>, session: Arc<Session>, state: std::path::PathBuf) -> Self {
         let test = crate::rig::Rig::from_env();
         let mut login = Login::default();
+        let power_routes = crate::wake::Routes::load(&state);
         if test.login_panel { login.open_login(); }
         crate::weather::start(&net.handle, proxy.clone());
         let desk = Self {
@@ -169,6 +176,8 @@ impl Desk {
             session,
             state,
             login,
+            power_routes,
+            power_states: HashMap::new(),
             rgb_config: crate::rgb::Config::load(),
             #[cfg(windows)]
             update: None,
@@ -195,6 +204,49 @@ impl Desk {
         }
     }
 
+    fn reset_account_view(&mut self) {
+        self.net.follow(&[]);
+        self.machines.clear();
+        self.paths.clear();
+        self.live.clear();
+        self.power_states.clear();
+        for w in self.windows.values_mut() {
+            w.view = None;
+            w.label = None;
+            w.display = None;
+            w.closed_since = None;
+            w.preview = Default::default();
+            w.rgb = Default::default();
+            w.rgb_machine = None;
+            w.room.suspend();
+            w.room.reflow(w.logical(), &[]);
+            w.set_title();
+            w.window.request_redraw();
+        }
+    }
+
+    fn wake_machine(&mut self, index: usize) {
+        let Some(machine) = self.machines.get(index) else { return };
+        let Some(id) = machine.power_id() else { return };
+        if self.net.path_status(&machine.label).1 {
+            return;
+        }
+        if self.power_states.get(id).is_some_and(|(at, state)|
+            matches!(state, PowerState::Sending) || at.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        let Some(route) = self.power_routes.for_machine(machine).cloned() else { return };
+        let id = id.to_string();
+        self.power_states.insert(id.clone(), (Instant::now(), PowerState::Sending));
+        self.redraw_pickers();
+        let (generation, proxy) = (self.session.revision(), self.proxy.clone());
+        self.net.handle.spawn(async move {
+            let result = route.send().await;
+            if let Err(e) = &result { eprintln!("[power] 켜기 실패: {e}"); }
+            let _ = proxy.send_event(Ev::PowerResult { generation, id, sent: result.is_ok() });
+        });
+    }
+
     /// 로그인 판이 부른 일 — 관문 일은 카사넷 런타임에서 돌리고 결과를 창 사건으로 받는다.
     fn login_action(&mut self, action: Action) {
         match action {
@@ -215,8 +267,8 @@ impl Desk {
                 if let Some(cred) = self.session.get() {
                     self.net.handle.spawn(async move { account::logout(&account::client(), &cred).await });
                 }
-                account::clear(&self.state);
-                self.session.set(None);
+                self.session.clear_login(&self.state, None);
+                self.reset_account_view();
             }
             Action::Provider(provider) => {
                 let (proxy, machine) = (self.proxy.clone(), account::install_id(&self.state));
@@ -357,9 +409,8 @@ impl Desk {
         self.test.capture(&mut w.gpu);
         let result = if w.label.is_none() {
             let origin = match (self.app_alive, self.session.get().is_some()) {
-                (true, true) => "카사텀 · 계정 명부",
+                (_, true) => "계정 명부",
                 (true, false) => "카사텀 명부",
-                (false, true) => "계정 명부",
                 (false, false) => "저장된 명부",
             };
             let foot = format!("기기 {}대  ·  {origin}", self.machines.len());
@@ -380,7 +431,19 @@ impl Desk {
             w.rgb.discard_stale(route.as_ref());
             let snap = w.rgb.data.clone();
             let account_devices = self.machines.iter().filter(|m| m.account.is_some()).count();
-            let painted = w.room.paint(&pictures, index.zip(snap.as_deref()), index.zip(w.rgb.open.then_some(w.rgb.part())), index.zip(w.rgb.gpu_color()), &mut w.gpu, &mut w.ui, &self.machines, &self.paths, &self.live, &foot, self.app_alive, self.weather, |g, ui, size| {
+            let power: Vec<_> = self.machines.iter().enumerate().map(|(i, machine)| {
+                if self.live.get(i).copied().unwrap_or(false) { return "연결됨"; }
+                let status = machine.power_id().and_then(|id| self.power_states.get(id))
+                    .filter(|(at, state)| matches!(state, PowerState::Sending) || at.elapsed() < Duration::from_secs(60));
+                match status.map(|(_, state)| state) {
+                    Some(PowerState::Sending) => "보내는 중",
+                    Some(PowerState::Sent) => "요청 보냄",
+                    Some(PowerState::Failed) => "전송 실패",
+                    None if self.power_routes.for_machine(machine).is_some() => "켜기",
+                    None => "설정 필요",
+                }
+            }).collect();
+            let painted = w.room.paint(&pictures, index.zip(snap.as_deref()), index.zip(w.rgb.open.then_some(w.rgb.part())), index.zip(w.rgb.gpu_color()), &mut w.gpu, &mut w.ui, &self.machines, &self.paths, &self.live, &power, &foot, self.app_alive, self.weather, |g, ui, size| {
                 #[cfg(windows)]
                 if let Some((version, rect)) = update.as_mut().filter(|_| !w.rgb.open && !login.is_open()) {
                     *rect = Some(paint_update(g, ui, size.0, version));
@@ -479,6 +542,10 @@ impl Desk {
                 return;
             }
             if left && !w.rgb.open && !w.rgb.clickable(w.cursor) && !w.room.pointer_on_page(self.machines.len()) {
+                if let Some(crate::scene::Pick::Power(index)) = w.room.pick(w.cursor) {
+                    self.wake_machine(index);
+                    return;
+                }
                 if let Some(crate::scene::Pick::Case(index)) = w.room.pick(w.cursor) {
                     let fan = w.room.light_hit(index, w.cursor).unwrap_or(crate::rgb::LightPart::Fan(0));
                     let route = crate::rgb::Target::for_machine(&self.machines[index], self.session.get().as_ref(), self.rgb_config.as_ref());
@@ -857,9 +924,8 @@ impl ApplicationHandler<Ev> for Desk {
             Ev::Open(label) => self.open(event_loop, label),
             Ev::Login(result) => {
                 let result = result.and_then(|c| {
-                    account::save(&self.state, &c).map_err(|e| format!("로그인 정보를 못 남겼어요: {e}"))?;
-                    eprintln!("[kasadesk] 계정 {} 로그인", c.account);
-                    self.session.set(Some(c));
+                    self.session.save_login(&self.state, c).map_err(|e| format!("로그인 정보를 못 남겼어요: {e}"))?;
+                    self.reset_account_view();
                     Ok(())
                 });
                 self.login.done(result);
@@ -879,7 +945,9 @@ impl ApplicationHandler<Ev> for Desk {
                     self.redraw_pickers();
                 }
             }
-            Ev::Revoked => {
+            Ev::Revoked(generation) => {
+                if generation != self.session.revision() { return; }
+                self.reset_account_view();
                 self.login.close();
                 self.redraw_pickers();
             }
@@ -888,13 +956,25 @@ impl ApplicationHandler<Ev> for Desk {
                 self.update = Some((version, None));
                 self.redraw_pickers();
             }
-            Ev::Roster { machines, app_alive } => {
+            Ev::PowerResult { generation, id, sent } => {
+                if generation == self.session.revision() {
+                    self.power_states.insert(id, (Instant::now(),
+                        if sent { PowerState::Sent } else { PowerState::Failed }));
+                    self.redraw_pickers();
+                }
+            }
+            Ev::Roster { generation, mut machines, app_alive } => {
+                if generation != self.session.revision() { return; }
+                for machine in &mut machines {
+                    if self.power_routes.for_machine(machine).is_some() { machine.kind = crate::roster::DeviceKind::Desktop; }
+                }
                 let (paths, live): (Vec<_>, Vec<_>) = machines.iter().map(|m| {
                     let (path, up) = self.net.path_status(&m.label);
-                    (if m.fresh { path } else { format!("{path} · 지난 주소") }, up)
+                    if m.account.is_some() && !m.fresh && !up { ("오프라인".into(), false) }
+                    else { (path, up) }
                 }).unzip();
                 let reflow = machines.len() != self.machines.len() || machines.iter().zip(&self.machines)
-                    .any(|(m, old)| m.label != old.label || m.kind != old.kind || m.model_id != old.model_id || m.rgb_owner != old.rgb_owner || m.kasanet.get("id") != old.kasanet.get("id"));
+                    .any(|(m, old)| m.label != old.label || m.display_name != old.display_name || m.account != old.account || m.kind != old.kind || m.model_id != old.model_id || m.rgb_owner != old.rgb_owner || m.kasanet.get("id") != old.kasanet.get("id"));
                 let redraw = reflow || paths != self.paths || live != self.live || app_alive != self.app_alive;
                 self.machines = machines;
                 self.paths = paths;
