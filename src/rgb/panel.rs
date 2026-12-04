@@ -1,3 +1,4 @@
+mod devices;
 mod rooms;
 
 use std::sync::Arc;
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant};
 use kasa_gridview::GridRenderer;
 use winit::keyboard::KeyCode;
 
+use super::controls::{video_address, Edit};
 use super::hue::Controls;
 use rooms::RoomAction;
 use super::{hex, parse_color, Color, Target, Fan, LightPart, Session, Snapshot, Update, NAMES};
@@ -76,6 +78,8 @@ fn center(g: &mut GridRenderer, ui: &mut Ui, r: Rect, t: &str, sz: f32, col: [u8
 enum Tab {
     #[default]
     Fans,
+    Pc,
+    Ram,
     Graphics,
     Speaker,
     Rooms,
@@ -88,6 +92,11 @@ enum Action {
     Close,
     Tab(Tab),
     Room(RoomAction),
+    ScreenMode(&'static str),
+    LightMode(&'static str),
+    VideoUrl,
+    Sound,
+    Play,
     Revert,
     Fan(usize),
     Swatch(usize),
@@ -97,6 +106,12 @@ enum Action {
     Apply,
     Release,
 }
+enum PendingEdit {
+    Mode,
+    Video,
+    Color(usize, String),
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
@@ -108,12 +123,16 @@ pub struct Panel {
     error: Option<String>,
     tab: Tab,
     fan: usize,
-    pending: bool,
+    pending: Option<(Tab, PendingEdit)>,
+    rejected: Option<Tab>,
+    video_url: String,
+    editing_url: bool,
+    replace_url: bool,
+    video_sound: Option<bool>,
     hue_state: Controls,
     room_page: usize,
     scene_list: bool,
     visible_scenes: Vec<String>,
-    submitted: Option<(LightPart, String)>,
     draft: String,
     edited: bool,
     typing: bool,
@@ -132,13 +151,16 @@ impl Panel {
         }
         self.session = None;
         self.target = target;
+        self.video_url.clear();
+        self.editing_url = false;
+        self.video_sound = None;
+        self.rejected = None;
         self.reset_rooms();
         self.generation = self.generation.wrapping_add(1);
         self.data = None;
         self.retry = None;
         self.error = None;
-        self.pending = false;
-        self.submitted = None;
+        self.pending = None;
         self.edited = false;
         self.typing = false;
         self.draft.clear();
@@ -165,14 +187,13 @@ impl Panel {
         // Keep the draft while another window has focus, so a HEX value can be copied from it.
         if !active {
             // A submitted edit belongs to the bridge even when focus moves to another window.
-            if self.pending || !self.hue_state.pending.is_empty() { return changed; }
+            if self.pending.is_some() || !self.hue_state.pending.is_empty() { return changed; }
             let suspended = self.session.take().is_some() || self.data.is_some();
             self.generation = 0;
             self.reset_rooms();
             self.data = None;
             self.retry = None;
-            self.pending = false;
-            self.submitted = None;
+            self.pending = None;
             self.drag = None;
             return changed || suspended;
         }
@@ -193,32 +214,41 @@ impl Panel {
     }
 
     pub fn focused_part(&self) -> Option<LightPart> {
-        (self.open && self.tab != Tab::Rooms).then(|| self.part())
+        self.open.then(|| self.part()).flatten()
     }
 
-    pub fn part(&self) -> LightPart {
+    pub fn camera_part(&self) -> Option<LightPart> {
+        (self.open && self.tab != Tab::Rooms).then(|| self.part().unwrap_or(LightPart::Fan(self.fan)))
+    }
+
+    fn part(&self) -> Option<LightPart> {
         match self.tab {
-            Tab::Graphics => LightPart::Gpu,
-            Tab::Speaker => LightPart::Speaker,
-            _ => LightPart::Fan(self.fan),
+            Tab::Fans => Some(LightPart::Fan(self.fan)),
+            Tab::Ram => Some(LightPart::Ram),
+            Tab::Graphics => Some(LightPart::Gpu),
+            Tab::Speaker => Some(LightPart::Speaker),
+            _ => None,
         }
     }
 
     pub fn gpu_color(&self) -> Option<Color> {
+        let data = self.data.as_ref()?;
+        if data.gpu_device.is_none() && data.gpu_light.is_none() {
+            return None;
+        }
         if self.open && self.tab == Tab::Graphics && self.edited {
             if let Some(c) = parse_color(&self.draft) {
                 return Some(c);
             }
         }
-        let data = self.data.as_ref()?;
-        let light = data.gpu_light.as_ref()?;
+        let Some(light) = &data.gpu_light else { return data.gpu_fixed() };
         if !data.connected || !light.controller || !light.sync {
             return None;
         }
         if light.asleep {
             Some([0; 3])
         } else {
-            light.fixed.or(light.sample)
+            data.gpu_fixed().or(light.sample)
         }
     }
 
@@ -232,7 +262,11 @@ impl Panel {
         preview.or(data.speaker.color)
     }
 
-    pub fn paste_hex(&mut self, text: &str) {
+    pub fn paste(&mut self, text: &str) {
+        if self.editing_url {
+            self.input_url(text.trim());
+            return;
+        }
         if !self.typing {
             return;
         }
@@ -244,8 +278,13 @@ impl Panel {
             self.edited = true;
         }
     }
-    pub fn editing_hex(&self) -> bool {
-        self.typing
+    pub fn editing_text(&self) -> bool {
+        self.typing || self.editing_url
+    }
+
+    pub fn select_text(&mut self) {
+        self.replace_url = self.editing_url;
+        self.replace_hex = self.typing;
     }
     pub fn retry_at(&self) -> Option<Instant> {
         self.retry
@@ -259,10 +298,16 @@ impl Panel {
                 self.replace_hue(std::mem::take(&mut data.hue));
                 self.error = None;
                 if applied {
-                    if self.submitted.take().is_some_and(|(fan, draft)| fan == self.part() && draft == self.draft) {
-                        self.edited = false;
+                    match self.pending.take() {
+                        Some((_, PendingEdit::Video)) => self.video_sound = None,
+                        Some((tab, PendingEdit::Color(fan, draft))) if tab == self.tab && fan == self.fan && draft == self.draft => {
+                            self.edited = false;
+                        }
+                        _ => {}
                     }
-                    self.pending = false;
+                }
+                if data.screen.is_none() {
+                    self.editing_url = false;
                 }
                 self.data = Some(Arc::new(data));
                 self.upload = true;
@@ -275,12 +320,15 @@ impl Panel {
                 self.hue_state.received(result);
                 self.check_room_selection(selected);
             }
+            Update::Rejected => {
+                self.rejected = self.pending.take().map(|(tab, _)| tab);
+            }
             Update::Disconnected(err) => {
+                self.editing_url = false;
                 self.reset_rooms();
-                self.submitted = None;
                 self.drag = None;
                 self.data = None;
-                self.pending = false;
+                self.pending = None;
                 self.session = None;
                 self.error = Some(err);
                 self.retry = Some(Instant::now() + Duration::from_secs(5));
@@ -291,10 +339,13 @@ impl Panel {
         self.data.as_ref().map_or_else(Fan::default, |s| s.fans[self.fan])
     }
     fn load_color(&mut self) {
-        let color = match self.part() {
-            LightPart::Gpu => self.data.as_ref().and_then(|s| s.gpu_light.as_ref().and_then(|g| g.fixed.or(g.sample))),
-            LightPart::Fan(_) => self.current().fixed.or(self.current().inner),
-            LightPart::Speaker => self.data.as_ref().and_then(|s| s.speaker.fixed.or(s.speaker.color)),
+        let color = match self.tab {
+            Tab::Pc => self.data.as_ref().and_then(|s| parse_color(s.light.as_ref()?.color.as_deref()?)),
+            Tab::Ram => self.data.as_ref().and_then(|s| s.ram?.fixed),
+            Tab::Graphics => self.data.as_ref().and_then(|s| s.gpu_fixed().or_else(|| s.gpu_light.as_ref()?.sample)),
+            Tab::Fans => self.current().fixed.or(self.current().inner),
+            Tab::Speaker => self.data.as_ref().and_then(|s| s.speaker.fixed.or(s.speaker.color)),
+            _ => None,
         };
         self.draft = hex(color.unwrap_or(PALETTE[6]));
         self.bright_color = None;
@@ -302,9 +353,11 @@ impl Panel {
     pub fn choose(&mut self, part: LightPart) {
         self.open = true;
         self.drag = None;
+        self.editing_url = false;
         self.tab = match part {
             LightPart::Fan(i) => { self.fan = i; Tab::Fans }
             LightPart::Gpu => Tab::Graphics,
+            LightPart::Ram => Tab::Ram,
             LightPart::Speaker => Tab::Speaker,
         };
         self.edited = false;
@@ -314,6 +367,7 @@ impl Panel {
     }
     pub fn close(&mut self) {
         self.open = false;
+        self.editing_url = false;
         self.hue_state.dragging = None;
         self.drag = None;
         self.focus = None;
@@ -328,19 +382,41 @@ impl Panel {
         self.hits.iter().any(|(r, _)| inside(*r, p))
     }
     fn ready(&self) -> bool {
-        self.data.as_ref().is_some_and(|s| match self.part() {
-            LightPart::Fan(i) => s.connected && s.fans[i].mapped,
-            LightPart::Gpu => s.connected && s.gpu_light.as_ref().is_some_and(|g| g.controller),
-            LightPart::Speaker => s.speaker.present,
-        }) && !self.pending
+        self.data.as_ref().is_some_and(|s| match self.tab {
+            Tab::Fans => s.connected && s.fans[self.fan].mapped,
+            Tab::Pc => s.light.is_some(),
+            Tab::Cooling => s.screen.is_some(),
+            Tab::Ram => s.ram.is_some(),
+            Tab::Graphics => s.gpu_editable(),
+            Tab::Speaker => s.speaker.present,
+            Tab::Rooms => false,
+        }) && self.pending.is_none()
     }
+    fn submit(&mut self, edit: Edit) {
+        let pending = match edit {
+            Edit::Video(..) => PendingEdit::Video,
+            Edit::Color(..) | Edit::LightColor(_) => PendingEdit::Color(self.fan, self.draft.clone()),
+            _ => PendingEdit::Mode,
+        };
+        if self.session.as_ref().is_some_and(|s| s.edit(edit)) {
+            self.pending = Some((self.tab, pending));
+            self.rejected = None;
+        } else {
+            self.rejected = Some(self.tab);
+        }
+    }
+
     fn activate(&mut self, act: Action) {
+        if act != Action::VideoUrl {
+            self.editing_url = false;
+        }
         if act != Action::Hex {
             self.typing = false;
         }
         match act {
-            Action::Open if self.tab == Tab::Rooms => self.open = true,
-            Action::Open => self.choose(self.part()),
+            Action::Open => {
+                if let Some(part) = self.part() { self.choose(part); } else { self.open = true; }
+            }
             Action::Room(action) => self.room_action(action),
             Action::Close => self.close(),
             Action::Tab(tab) => {
@@ -350,6 +426,17 @@ impl Panel {
                     self.edited = false;
                     self.load_color();
                 }
+            }
+            Action::ScreenMode(mode) if self.tab == Tab::Cooling && self.ready() => self.submit(Edit::ScreenMode(mode)),
+            Action::LightMode(mode) if self.tab == Tab::Pc && self.ready() => self.submit(Edit::LightMode(mode)),
+            Action::VideoUrl if self.tab == Tab::Cooling && self.ready() => {
+                self.editing_url = true;
+                self.replace_url = true;
+            }
+            Action::Sound if self.tab == Tab::Cooling && self.ready() => self.video_sound = Some(!self.sound()),
+            Action::Play if self.tab == Tab::Cooling && self.ready() => {
+                let Some(url) = video_address(&self.video_url) else { return };
+                self.submit(Edit::Video(url, self.sound()));
             }
             Action::Revert => { self.edited = false; self.load_color(); }
             Action::Fan(i) => self.choose(LightPart::Fan(i)),
@@ -369,10 +456,14 @@ impl Panel {
                 } else {
                     None
                 };
-                self.pending = self.session.as_ref().is_some_and(|s| s.color(self.part(), c));
-                if self.pending {
-                    self.submitted = Some((self.part(), self.draft.clone()));
-                }
+                let edit = if self.tab == Tab::Pc {
+                    let Some(color) = c else { return };
+                    Edit::LightColor(color)
+                } else {
+                    let Some(spot) = self.part().and_then(LightPart::spot) else { return };
+                    Edit::Color(spot, c)
+                };
+                self.submit(edit);
             }
             _ => {}
         }
@@ -440,7 +531,9 @@ impl Panel {
 
     pub fn key(&mut self, code: KeyCode, text: Option<&str>, shift: bool) {
         if code == KeyCode::Escape {
-            if self.typing {
+            if self.editing_url {
+                self.editing_url = false;
+            } else if self.typing {
                 self.typing = false;
                 self.edited = false;
                 self.load_color()
@@ -450,6 +543,7 @@ impl Panel {
             return;
         }
         if code == KeyCode::Tab && !self.hits.is_empty() {
+            self.editing_url = false;
             self.typing = false;
             let n = self.hits.len();
             let i = self.focus.and_then(|a| self.hits.iter().position(|(_, v)| *v == a));
@@ -457,7 +551,20 @@ impl Panel {
             self.focus = Some(self.hits[next].1);
             return;
         }
-        if self.typing {
+        if self.editing_url {
+            match code {
+                KeyCode::Enter if video_address(&self.video_url).is_some() => self.activate(Action::Play),
+                KeyCode::Backspace => {
+                    if self.replace_url { self.video_url.clear(); } else { self.video_url.pop(); }
+                    self.replace_url = false;
+                }
+                _ => {
+                    if let Some(text) = text.filter(|s| !s.is_empty() && !s.contains(char::is_control)) {
+                        self.input_url(text);
+                    }
+                }
+            }
+        } else if self.typing {
             if code == KeyCode::Enter {
                 self.activate(Action::Apply);
                 return;
@@ -537,7 +644,7 @@ impl Panel {
             return;
         }
         let compact = size.1 < 500.0;
-        let h = if self.tab == Tab::Rooms { (size.1 - 16.0).min(520.0) } else if compact { 276.0 } else { 427.0 };
+        let h = if self.tab == Tab::Rooms { (size.1 - 16.0).min(520.0) } else if compact && matches!(self.tab, Tab::Cooling | Tab::Pc) { (size.1 - 16.0).min(310.0) } else if compact { 276.0 } else { 427.0 };
         let w = 360.0_f32.min(size.0 - 20.0);
         let x = if size.0 < 550.0 { 10.0 } else { 24.0 };
         let y = ((size.1 - h) * 0.5).clamp(8.0, 140.0);
@@ -549,29 +656,39 @@ impl Panel {
         let pad = if compact { 13.0 } else { 20.0 };
         let l = x + pad;
         let iw = w - 2.0 * pad;
-        let title = match self.tab { Tab::Rooms => "Philips Hue", Tab::Speaker => "스피커 조명", _ => "본체 조명" };
+        let title = match self.tab { Tab::Cooling => "쿨러 화면", Tab::Pc => "PC 조명", Tab::Rooms => "Philips Hue", Tab::Speaker => "스피커 조명", _ => "본체 조명" };
         ui.draw(g, l, y + if compact { 10.0 } else { 20.0 }, title, if compact { 18.0 } else { 23.0 }, TEXT, true);
         let close = (x + w - pad - 25.0, y + if compact { 6.0 } else { 16.0 }, 26.0, 26.0);
         center(g, ui, close, "×", 19.0, MUTED, false);
         self.hit(g, close, Action::Close);
         let speaker_tab = self.tab == Tab::Speaker;
-        let connected = self.data.as_ref().is_some_and(|s| if self.tab == Tab::Rooms { self.hue_state.reported.ok } else if speaker_tab { s.speaker.present } else { s.connected });
+        let connected = self.data.as_ref().is_some_and(|s| match self.tab {
+            Tab::Cooling => s.screen.is_some(),
+            Tab::Pc => s.light.is_some(),
+            Tab::Ram => s.ram.is_some(),
+            Tab::Graphics => s.gpu_editable(),
+            Tab::Rooms => self.hue_state.reported.ok,
+            Tab::Speaker => s.speaker.present,
+            Tab::Fans => s.connected,
+        });
         let status = match (&self.data, &self.error) {
+            _ if connected && self.rejected == Some(self.tab) => "적용 실패",
             (Some(_), _) if connected => "연결됨",
-            (Some(_), _) if self.tab == Tab::Rooms => "연결 안 됨",
+            (Some(_), _) if matches!(self.tab, Tab::Rooms | Tab::Cooling | Tab::Pc | Tab::Ram | Tab::Graphics) => "연결 안 됨",
             (Some(_), _) if speaker_tab => "미연결",
             (Some(_), _) => "허브 대기",
             (None, Some(_)) => "연결 끊김",
             _ if connection_hint.is_some() => "미연결",
             _ => "연결 중",
         };
-        let stat_col = if connected { RAIN } else { AMBER };
+        let stat_col = if connected && self.rejected != Some(self.tab) { RAIN } else { AMBER };
         fill(g, (close.0 - 65.0, close.1 + 10.0, 6.0, 6.0), 3.0, stat_col);
         ui.draw(g, close.0 - 53.0, close.1 + 6.0, status, 10.5, stat_col, true);
         let tab_y = y + if compact { 36.0 } else { 65.0 };
         let tab_h = if compact { 25.0 } else { 33.0 };
         fill(g, (l, tab_y, iw, tab_h), 6.0, [25, 31, 32, 255]);
-        let tabs = [("팬 조명", Tab::Fans), ("그래픽카드", Tab::Graphics), ("스피커", Tab::Speaker), ("방 조명", Tab::Rooms), ("냉각 · LCD", Tab::Cooling)];
+        let tabs = [("팬", Tab::Fans), ("램", Tab::Ram), ("GPU", Tab::Graphics), ("스피커", Tab::Speaker),
+            ("방 조명", Tab::Rooms), ("PC 조명", Tab::Pc), ("LCD", Tab::Cooling)];
         let tab_w = iw / tabs.len() as f32;
         for (i, (label, page)) in tabs.into_iter().enumerate() {
             let tab = (l + 2.0 + i as f32 * tab_w, tab_y + 2.0, tab_w - 4.0, tab_h - 4.0);
@@ -585,6 +702,8 @@ impl Panel {
         let area = (l, top, iw, h - (top - y) - pad);
         match self.tab {
             Tab::Rooms => self.rooms(g, ui, area, compact, connection_hint),
+            Tab::Ram => self.ram(g, ui, area, compact),
+            Tab::Pc => self.pc(g, ui, area, compact),
             Tab::Graphics => self.graphics(g, ui, area, compact, connection_hint),
             Tab::Speaker => self.speaker(g, ui, area, compact, connection_hint),
             _ if connection_hint.is_some() => {
@@ -598,7 +717,7 @@ impl Panel {
     fn graphics(&mut self, g: &mut GridRenderer, ui: &mut Ui, (x, y, w, h): Rect, compact: bool, hint: Option<&str>) {
         let data = self.data.as_deref();
         let light = data.and_then(|s| s.gpu_light.as_ref());
-        let fixed = light.and_then(|s| s.fixed);
+        let fixed = data.and_then(|s| s.gpu_fixed());
         let stats = [
             data.and_then(|s| s.gpu).map(|n| format!("{n:.0}°C")),
             light.and_then(|s| s.utilization).map(|n| format!("{n}%")),
@@ -622,14 +741,16 @@ impl Panel {
                     |c| format!("{effect}   ·   효과 대표색 #{}", hex(c)),
                 )
             }
-            _ => "설정 확인 대기".to_owned(),
+            _ if data.is_some_and(|s| s.gpu_device.is_some()) => "효과 따르기".to_owned(),
+            _ => "연결 안 됨".to_owned(),
         };
         let card_y = info_y + if compact { 18.0 } else { 27.0 };
         let card = (x, card_y, w, if compact { 27.0 } else { 40.0 });
         Self::color_status(g, ui, card, &mode, fixed.or_else(|| light.and_then(|v| v.sample)));
         let status = match light {
             _ if hint.is_some() => hint.unwrap_or_default(),
-            None if data.is_some() => "이 연결은 GPU 조명을 지원하지 않아요",
+            None if data.is_some_and(|s| s.gpu_device.is_some()) => "장치 동기화를 켜면 GPU에 적용돼요",
+            None if data.is_some() => "",
             None => "GPU 조명 상태를 기다리고 있어요",
             Some(_) if !data.is_some_and(|s| s.connected) => "RGB Control 연결 끊김",
             Some(v) if !v.controller => "Razer 조명 컨트롤러 미연결",
@@ -640,7 +761,9 @@ impl Panel {
         let status_y = card_y + if compact { 30.0 } else { 50.0 };
         ui.draw(g, x, status_y, status, 11.5, MUTED, false);
         let bar_y = status_y + if compact { 16.0 } else { 26.0 };
-        self.color_controls(g, ui, (x, bar_y, w, y + h - bar_y), compact);
+        if light.is_some() || data.is_some_and(|s| s.gpu_device.is_some()) {
+            self.color_controls(g, ui, (x, bar_y, w, y + h - bar_y), compact);
+        }
     }
 
     fn speaker(&mut self, g: &mut GridRenderer, ui: &mut Ui, (x, y, w, h): Rect, compact: bool, hint: Option<&str>) {
@@ -749,7 +872,7 @@ impl Panel {
         let line = y + 2.0 * th + gap + if compact { 8.0 } else { 17.0 };
         g.rect(x, line, w, 1.0, EDGE);
         let f = self.current();
-        let label = if self.pending {
+        let label = if self.pending.is_some() {
             "적용 중"
         } else if f.fixed.is_some() {
             "고정 색"
@@ -786,14 +909,14 @@ impl Panel {
         let apply = (x + w * 0.50 + 4.0, cy, w * 0.50 - 4.0, ch);
         let ready = self.ready() && parse_color(&self.draft).is_some();
         fill(g, apply, 6.0, if ready { RAIN } else { SURFACE });
-        center(g, ui, apply, if self.pending { "적용 중" } else if self.tab == Tab::Graphics && !self.ready() { "미리보기 전용" } else if self.tab == Tab::Graphics { "GPU 색 저장" } else { "색 적용" }, 13.0, if ready { INK } else { MUTED }, true);
+        center(g, ui, apply, if self.pending.is_some() { "적용 중" } else if self.tab == Tab::Graphics && !self.ready() { "미리보기 전용" } else if self.tab == Tab::Graphics { "GPU 색 저장" } else { "색 적용" }, 13.0, if ready { INK } else { MUTED }, true);
         if ready {
             self.hit(g, apply, Action::Apply);
         }
         let reset = (x, cy + ch + 3.0, w, (py + h - cy - ch - 3.0).clamp(19.0, 32.0));
         if let Some(err) = &self.error {
             center(g, ui, reset, err, 11.0, AMBER, false);
-        } else {
+        } else if self.tab != Tab::Pc {
             let preview = matches!(self.tab, Tab::Graphics | Tab::Speaker) && self.edited;
             let reset = if preview {
                 let revert = (x, reset.1, w*0.5, reset.3);
@@ -805,54 +928,47 @@ impl Panel {
             if self.ready() { self.hit(g, reset, Action::Release); }
         }
     }
-    fn thermal(&mut self, g: &mut GridRenderer, ui: &mut Ui, (x, y, w, h): Rect, compact: bool) {
-        let d = if compact { 82.0 } else { 128.0 };
-        let lcd = (x + 7.0, y + 4.0, d, d);
-        fill(g, (lcd.0 - 4.0, lcd.1 - 4.0, d + 8.0, d + 8.0), d, EDGE);
-        fill(g, lcd, d, [8, 15, 19, 255]);
-        let snapshot = self.data.as_ref();
-        if let Some(img) = snapshot.and_then(|s| s.lcd.as_ref()) {
-            if self.upload || !g.has_image(LCD) {
-                g.update_image(LCD, img.as_raw(), img.width(), img.height());
-                self.upload = false;
-            }
-            g.queue_image_above(LCD, lcd.0, lcd.1, d, d);
-        } else {
-            center(g, ui, lcd, "LCD 대기", 12.0, MUTED, false);
-        }
-        let tx = x + d + if compact { 23.0 } else { 30.0 };
-        ui.draw(g, tx, y + 6.0, "KRAKEN ELITE 360", 11.0, RAIN, true);
-        ui.draw(g, tx, y + if compact { 24.0 } else { 40.0 }, "냉각수", 12.0, MUTED, false);
-        let temp = snapshot.and_then(|s| s.liquid).map_or_else(|| "—".into(), |t| format!("{t:.1}°C"));
-        ui.draw(g, tx, y + if compact { 41.0 } else { 63.0 }, &temp, if compact { 23.0 } else { 32.0 }, TEXT, true);
-        let ry = y + d + if compact { 15.0 } else { 25.0 };
-        let rh = if compact { 24.0 } else { 37.0 };
-        for (i, (name, value)) in [
-            ("펌프", snapshot.and_then(|s| s.pump).map(|n| format!("{n} RPM"))),
-            ("GPU", snapshot.and_then(|s| s.gpu).map(|n| format!("{n:.0}°C"))),
-            (NAMES[self.fan], self.current().rpm.map(|n| format!("{n} RPM"))),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let line = ry + i as f32 * rh;
-            g.rect(x, line, w, 1.0, EDGE);
-            let yy = line + (rh - 13.0) * 0.5;
-            ui.draw(g, x, yy, name, 13.0, MUTED, false);
-            let v = value.as_deref().unwrap_or("—");
-            let vw = ui.measure(g, v, 13.0, true);
-            ui.draw(g, x + w - vw, yy, v, 13.0, TEXT, true);
-        }
-        if let Some(e) = &self.error {
-            ui.draw(g, x, y + h - 13.0, e, 11.0, AMBER, false);
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn device_capabilities_are_independent_of_the_fan_hub_and_legacy_gpu_telemetry() {
+        let mut raw = json!({"connected":false, "fans":super::super::SPOTS.map(|s| json!({"spot":s})),
+            "screen":{"mode":null,"title":"","playing":false,"error":"","sound":true},
+            "light":{"mode":null,"color":"0102ff","speed":null}, "devices":{"ram":{"fixed":null},"gpu":{"fixed":"00ff88"}}});
+        let mut panel = Panel { data: Some(Arc::new(Snapshot::parse(&raw).unwrap())), ..Default::default() };
+        for tab in [Tab::Cooling, Tab::Pc, Tab::Ram, Tab::Graphics] {
+            panel.activate(Action::Tab(tab));
+            assert!(panel.ready());
+        }
+        assert_eq!(panel.gpu_color(), Some([0, 255, 136]));
+        assert_eq!(panel.draft, "00FF88");
+        panel.activate(Action::Tab(Tab::Pc));
+        assert_eq!(panel.draft, "0102FF");
+        panel.activate(Action::Tab(Tab::Cooling));
+        panel.activate(Action::VideoUrl);
+        panel.paste("  https://example.org/video  ");
+        assert_eq!(panel.video_url, "https://example.org/video");
+        assert!(panel.sound());
+        panel.activate(Action::Sound);
+        assert!(!panel.sound());
+        assert!(!panel.editing_text());
+        raw["devices"] = json!({"ram":{"fixed":"ff0000"}});
+        raw["screen"] = serde_json::Value::Null;
+        raw["light"] = serde_json::Value::Null;
+        panel.data = Some(Arc::new(Snapshot::parse(&raw).unwrap()));
+        for tab in [Tab::Cooling, Tab::Pc, Tab::Graphics] {
+            panel.activate(Action::Tab(tab));
+            assert!(!panel.ready());
+        }
+        panel.activate(Action::Tab(Tab::Ram));
+        assert!(panel.ready());
+        assert_eq!(panel.draft, "FF0000");
+    }
 
     #[test]
     fn speaker_output_and_draft_follow_its_own_connection() {
@@ -902,7 +1018,7 @@ mod tests {
         panel.data = Some(Arc::new(Snapshot::parse(&old).unwrap()));
         assert!(!panel.ready());
         panel.activate(Action::Swatch(2));
-        assert_eq!(panel.gpu_color(), Some(PALETTE[2]));
+        assert_eq!(panel.gpu_color(), None);
         panel.close();
         assert_eq!(panel.gpu_color(), None);
     }

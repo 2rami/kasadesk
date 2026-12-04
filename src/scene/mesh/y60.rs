@@ -167,12 +167,16 @@ pub(in crate::scene) fn power_center() -> Vec3 {
 
 use crate::rgb::LightPart;
 
+const DIMM_X: [f32; 2] = [-1.85, 13.45];
+const DIMM_Y: f32 = 278.0;
+const DIMM_Z: f32 = -45.0;
 const GPU_CENTER: Vec3 = Vec3::new(-85.8, 129.0, 62.0);
 const GPU_HALF: Vec3 = Vec3::new(123.5, 62.25, 20.0);
 
 pub(in crate::scene) fn part_center(part: LightPart) -> Vec3 {
     let at = match part {
         LightPart::Fan(i) => components::FANS[i].0,
+        LightPart::Ram => vec3(DIMM_X[0], DIMM_Y, DIMM_Z + 40.0),
         LightPart::Gpu => GPU_CENTER + Vec3::Z * GPU_HALF.z,
         LightPart::Speaker => return Vec3::ZERO,
     };
@@ -185,6 +189,10 @@ pub(in crate::scene) fn light_hit(origin: Vec3, direction: Vec3) -> Option<Light
     let dir = inverse * direction;
     let ray = crate::scene::Ray { origin, direction: dir };
     let card = ray.hit_box(GPU_CENTER - GPU_HALF, GPU_CENTER + GPU_HALF).map(|t| (LightPart::Gpu, t));
+    let dimms = DIMM_X.into_iter().filter_map(|x| {
+        let base = vec3(x, DIMM_Y, DIMM_Z);
+        ray.hit_box(base + vec3(-4.0, -66.5, 0.0), base + vec3(4.0, 66.5, 43.0)).map(|t| (LightPart::Ram, t))
+    });
     components::FANS
         .iter()
         .enumerate()
@@ -197,6 +205,7 @@ pub(in crate::scene) fn light_hit(origin: Vec3, direction: Vec3) -> Option<Light
             (t >= 0.0 && (origin + t * dir - center).length_squared() <= 58.0 * 58.0).then_some((LightPart::Fan(i), t))
         })
         .chain(card)
+        .chain(dimms)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
 }
@@ -245,6 +254,10 @@ mod rgb_tests {
         let turn = Quat::from_rotation_y(CASE_YAW);
         let front = turn * Vec3::Z;
         assert_eq!(light_hit(part_center(LightPart::Gpu) + front * 0.5, -front), Some(LightPart::Gpu));
+        for x in DIMM_X {
+            let face = turn * vec3(x, DIMM_Y, DIMM_Z + 40.0) / 127.0;
+            assert_eq!(light_hit(face + front * 0.5, -front), Some(LightPart::Ram));
+        }
         for (index, (_, normal)) in components::FANS.iter().enumerate() {
             let n = turn * *normal;
             let fan = LightPart::Fan(index);

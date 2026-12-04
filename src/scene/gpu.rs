@@ -40,6 +40,7 @@ struct Scene {
     landscape: [f32; 4],
     windows: [f32; 4],
     room_light: [f32; 4],
+    ram_color: [f32; 4],
     screens: [PreviewScreen; PAGE],
     fan_colors: [[f32; 4]; 12],
 }
@@ -438,6 +439,9 @@ impl RoomGpu {
             weather: frame.weather,
             viewport: [size.width as f32, size.height as f32, 0.0, 0.0],
             room_light,
+            ram_color: rgb.and_then(|(_, s)| s.ram?.fixed).map_or([0.0; 4], |[r, g, b]| {
+                [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
+            }),
             screens, fan_colors:rgb.map_or([[0.0;4];12],|(_,s)|s.lights()),
             bench: [left, right, mesh::DESK_Y, room_lo.z],
             landscape: [target.x, 12.0, room_lo.z, landscape_radius],

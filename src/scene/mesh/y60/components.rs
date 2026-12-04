@@ -314,16 +314,16 @@ pub(super) fn trident_z5(m: &mut Mesh) {
     }
     text(&mut dimm, "TRIDENT Z5", vec3(14.5, 17.8, 4.01), 4.8, PORCELAIN);
     let basis = Mat3::from_cols(Vec3::Y, Vec3::Z, Vec3::X);
-    for x in [-1.85, 13.45] {
-        placed(m, &dimm, vec3(x, 278.0, -45.0), basis);
+    for x in super::DIMM_X {
+        placed(m, &dimm, vec3(x, super::DIMM_Y, super::DIMM_Z), basis);
     }
 }
 
 fn diffuser_segment(m: &mut Mesh, a: f32, b: f32, ha: f32, hb: f32, led: Color) {
-    m.quad([vec3(a, ha, -2.6), vec3(a, ha, 2.6), vec3(b, hb, 2.6), vec3(b, hb, -2.6)], led, mat::RGB);
+    m.quad([vec3(a, ha, -2.6), vec3(a, ha, 2.6), vec3(b, hb, 2.6), vec3(b, hb, -2.6)], led, mat::RAM_STRIP);
     for side in [-1.0, 1.0] {
         let z = side * 2.6;
-        m.quad([vec3(a, ha - 3.5, z), vec3(b, hb - 3.5, z), vec3(b, hb, z), vec3(a, ha, z)], led, mat::RGB);
+        m.quad([vec3(a, ha - 3.5, z), vec3(b, hb - 3.5, z), vec3(b, hb, z), vec3(a, ha, z)], led, mat::RAM_STRIP);
     }
 }
 

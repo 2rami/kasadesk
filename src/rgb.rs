@@ -1,3 +1,4 @@
+mod controls;
 mod hue;
 mod panel;
 pub use panel::Panel;
@@ -26,6 +27,7 @@ pub type Color = [u8; 3];
 pub enum LightPart {
     Fan(usize),
     Gpu,
+    Ram,
     Speaker,
 }
 
@@ -34,6 +36,7 @@ impl LightPart {
         match self {
             Self::Fan(i) => NAMES[i],
             Self::Gpu => "NEPTUNE",
+            Self::Ram => "Trident Z5",
             Self::Speaker => "Logitech G560",
         }
     }
@@ -42,6 +45,7 @@ impl LightPart {
         match self {
             Self::Fan(i) => SPOTS.get(i).copied(),
             Self::Gpu => Some("gpu"),
+            Self::Ram => Some("ram"),
             Self::Speaker => Some("speaker"),
         }
     }
@@ -171,6 +175,10 @@ pub struct Snapshot {
     pub pump: Option<u32>,
     pub gpu: Option<f64>,
     pub gpu_light: Option<GpuLight>,
+    pub ram: Option<controls::DeviceLight>,
+    pub gpu_device: Option<controls::DeviceLight>,
+    pub screen: Option<controls::Screen>,
+    pub light: Option<controls::PcLight>,
     pub speaker: SpeakerLight,
     pub hue: hue::Hue,
     pub lcd: Option<image::RgbaImage>,
@@ -221,11 +229,23 @@ impl Snapshot {
             liquid: v["liquid"].as_f64(),
             pump: v["pump"].as_u64().and_then(|n| n.try_into().ok()),
             gpu: v["gpu"].as_f64(),
+            ram: controls::DeviceLight::parse(&v["devices"]["ram"]),
+            gpu_device: controls::DeviceLight::parse(&v["devices"]["gpu"]),
+            screen: controls::Screen::deserialize(&v["screen"]).ok(),
+            light: controls::PcLight::deserialize(&v["light"]).ok(),
             gpu_light: GpuLight::parse(&v["gpu_light"]),
             speaker: SpeakerLight::parse(&v["speaker"]),
             hue: hue::Hue::deserialize(&v["hue"]).unwrap_or_default(),
             lcd,
         })
+    }
+
+    pub fn gpu_fixed(&self) -> Option<Color> {
+        self.gpu_device.map_or_else(|| self.gpu_light.as_ref().and_then(|light| light.fixed), |gpu| gpu.fixed)
+    }
+
+    pub fn gpu_editable(&self) -> bool {
+        self.gpu_device.is_some() || (self.connected && self.gpu_light.as_ref().is_some_and(|light| light.controller))
     }
 
     pub fn lights(&self) -> [[f32; 4]; 12] {
@@ -316,7 +336,7 @@ impl Pipe {
     }
 
     async fn request(&mut self, cfg: &Config, mut request: Value) -> Result<Value> {
-        let hue_write = request["op"] == "hue";
+        let write = request["op"] != "snapshot";
         request["v"] = 1.into();
         request["token"] = cfg.token.as_str().into();
         let mut line = serde_json::to_vec(&request)?;
@@ -333,7 +353,7 @@ impl Pipe {
                 if v["error"] == "unpaired" {
                     bail!("페어링을 다시 해 주세요")
                 }
-                if hue_write { return Ok(v); }
+                if request["op"] == "hue" || (write && v["error"] == "dashboard") { return Ok(v); }
                 bail!("집 PC에서 RGB Control 실행 상태를 확인해 주세요")
             }
             Ok(v["data"].take())
@@ -346,11 +366,12 @@ impl Pipe {
 pub enum Update {
     Snapshot(Snapshot, bool),
     Hue(Result<hue::Hue, String>),
+    Rejected,
     Disconnected(String),
 }
 
 enum Write {
-    Color(&'static str, Option<Color>),
+    Edit(controls::Edit),
     Hue(hue::Edit),
 }
 pub struct Session {
@@ -378,10 +399,12 @@ impl Session {
                     }
                     poll = true;
                     match timeout(Duration::from_millis(1600), rx.recv()).await {
-                        Ok(Some(Write::Color(spot, color))) => {
-                            let reply = channel.request(json!({"op":"color","spot":spot,"color":color.map(hex)})).await?;
-                            ensure!(reply["applied"] == true, "호스트가 색 저장을 확인하지 못했어요");
-                            applied = true;
+                        Ok(Some(Write::Edit(edit))) => {
+                            let reply = channel.request(edit.request()).await?;
+                            applied = reply["applied"] == true;
+                            if !applied {
+                                notify(Update::Rejected);
+                            }
                         }
                         Ok(Some(Write::Hue(edit))) => {
                             let reply = channel.request(edit.request()).await?;
@@ -408,8 +431,8 @@ impl Session {
     fn hue(&self, edit: hue::Edit) -> bool {
         self.tx.try_send(Write::Hue(edit)).is_ok()
     }
-    pub fn color(&self, part: LightPart, color: Option<Color>) -> bool {
-        part.spot().is_some_and(|spot| self.tx.try_send(Write::Color(spot, color)).is_ok())
+    fn edit(&self, edit: controls::Edit) -> bool {
+        self.tx.try_send(Write::Edit(edit)).is_ok()
     }
 }
 

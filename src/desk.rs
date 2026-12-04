@@ -575,7 +575,7 @@ impl Desk {
                     }
                     if was_open || touched || w.rgb.open {
                         w.rgb_machine = w.rgb.open.then(|| self.machines[index].label.clone());
-                        w.room.rgb_view(Some(index).zip(w.rgb.focused_part()));
+                        w.room.rgb_view(Some(index).zip(w.rgb.camera_part()));
                         w.window.request_redraw();
                         return;
                     }
@@ -720,16 +720,22 @@ impl Desk {
             }
             if w.rgb.open && w.label.is_none() {
                 if pressed {
-                    if code == Some(KeyCode::KeyV) && (m.super_key() || m.control_key()) && w.rgb.editing_hex() {
-                        if let Ok(value) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-                            w.rgb.paste_hex(&value);
+                    if (m.super_key() || m.control_key()) && w.rgb.editing_text() {
+                        match code {
+                            Some(KeyCode::KeyV) => {
+                                if let Ok(value) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                                    w.rgb.paste(&value);
+                                }
+                            }
+                            Some(KeyCode::KeyA) => w.rgb.select_text(),
+                            _ => {}
                         }
                     } else if let Some(code) = code {
-                        let part = w.rgb.focused_part();
+                        let part = w.rgb.camera_part();
                         w.rgb.key(code, event.text.as_deref(), m.shift_key());
-                        if w.rgb.open && part != w.rgb.focused_part() {
+                        if w.rgb.open && part != w.rgb.camera_part() {
                             if let Some(index) = w.room.rgb_index(&self.machines, self.rgb_config.as_deref(), w.rgb_machine.as_deref()) {
-                                w.room.rgb_view(Some(index).zip(w.rgb.focused_part()));
+                                w.room.rgb_view(Some(index).zip(w.rgb.camera_part()));
                             }
                         }
                     }
@@ -749,7 +755,7 @@ impl Desk {
                     if let Some(i) = w.room.rgb_index(&self.machines, self.rgb_config.as_deref(), w.rgb_machine.as_deref()) {
                         w.rgb_machine = Some(self.machines[i].label.clone());
                         w.rgb.choose(crate::rgb::LightPart::Fan(0));
-                        w.room.rgb_view(Some((i, w.rgb.part())));
+                        w.room.rgb_view(Some(i).zip(w.rgb.camera_part()));
                         w.window.request_redraw();
                         return;
                     }
@@ -874,6 +880,13 @@ impl Desk {
             PickerAction::Drag(pressed) => {
                 self.pointer_event(id, &WindowEvent::MouseInput { device_id: DeviceId::dummy(), button: MouseButton::Right,
                     state: if pressed { ElementState::Pressed } else { ElementState::Released } });
+                return;
+            }
+            PickerAction::Paste(text) => {
+                if let Some(w) = self.windows.get_mut(&id).filter(|w| w.rgb.open && w.rgb.editing_text()) {
+                    w.rgb.paste(&text);
+                    w.window.request_redraw();
+                }
                 return;
             }
             PickerAction::Key(code) => {

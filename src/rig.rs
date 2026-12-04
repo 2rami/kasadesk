@@ -21,6 +21,7 @@ pub enum PickerAction {
     Snapshot(PathBuf),
     Resize(u32, u32),
     HandOff,
+    Paste(String),
     Travel(KeyCode, bool),
     Scroll(f32),
     Drag(bool),
@@ -32,6 +33,7 @@ pub enum PickerAction {
 impl PickerAction {
     fn parse(action: &str, argument: &str) -> Option<Self> {
         match action {
+            "paste" => Some(Self::Paste(argument.to_owned())),
             "handoff" if argument == "live" => Some(Self::HandOff),
             "snap" => {
                 let frame: u32 = argument.parse().ok()?;

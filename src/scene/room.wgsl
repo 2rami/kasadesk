@@ -15,6 +15,7 @@ struct Scene {
     landscape: vec4<f32>,
     windows: vec4<f32>,
     room_light: vec4f,
+    ram_color: vec4f,
     screens: array<PreviewScreen,10>,
     fan_colors: array<vec4<f32>,12>,
 };
@@ -360,6 +361,10 @@ fn shade(s: Surface) -> @location(0) vec4<f32> {
     let n = normalize(s.normal + vec3<f32>(0.0, 1e-5, 0.0));
     let uv_dx = dpdx(s.uv);
     let uv_dy = dpdy(s.uv);
+    if mode == 195.0 {
+        let color = select(base, lin(scene.ram_color.rgb), s.rgb > 0.5 && scene.ram_color.a > 0.5);
+        return out(color * (0.84 + 0.40*s.glow), 1.0);
+    }
     if mode == 192.0 {
         return out(select(light(s, n, base), lin(s.part_color.rgb), s.part_color.a > 0.5), 1.0);
     }
