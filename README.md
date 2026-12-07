@@ -50,7 +50,8 @@ Windows에서 `%LOCALAPPDATA%/KasaDesk/Models`예요. `KASADESK_MODEL_DIR`을 �
 화이트 UNI FAN SL-INF 120은 상단 세 개, 측면 두 개, 후면 한 개예요. 호스 경로와 조명색은 장면에 맞춘 구성이에요.
 [HYTE Y60](https://hyte.com/en-GB/store/y60/cs-hyte-y60-ww) · [N7 Z790](https://support.nzxt.com/hc/en-us/articles/37693799549211-N7-Z790-Specs) · [Kraken Elite](https://support.nzxt.com/hc/en-us/articles/47357851031579-Kraken-Elite-2023-Specs) · [Neptune](https://www.colorful.cn/home/product?id=2009&mid=102) · [SL-INF](https://lian-li.com/product/uni-fan-sl-infinity/)
 
-다른 모형이 준비되기 전에도 이름표로 기기에 들어갈 수 있어요.
+다른 모형이 준비되기 전에도 이름표로 기기에 들어갈 수 있어요. 모델 식별자나 bindings 대응이 없는 기기도 이름으로 종류를 짐작해
+맥북은 MacBook Pro, 맥미니는 Mac mini, PC는 모니터 모형으로 보여 줘요. 예전에 준비한 모델 폴더에도 이 기본값이 적용돼요.
 
 ```json
 {

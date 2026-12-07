@@ -45,8 +45,13 @@
     }
   },
   "defaults": {
+    "laptop": "m4",
+    "pro": "m4",
+    "air": "air",
+    "mini": "mini-m4",
     "mini-m4": "mini-m4",
-    "mini-display": "studio-display"
+    "mini-display": "studio-display",
+    "display": "aw3821dw"
   },
   "devices": {
     "Mac15,8": {

@@ -63,11 +63,16 @@ fn directory() -> Option<PathBuf> {
 
 impl Catalog {
     fn open(dir: &Path) -> Result<Self> {
+        let builtin: Value = serde_json::from_str(include_str!("../../scripts/official-models.json"))?;
         let mut manifest: Value = match std::fs::File::open(dir.join("catalog.json")) {
             Ok(f) => serde_json::from_reader(f)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::from_str(include_str!("../../scripts/official-models.json"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => builtin.clone(),
             Err(e) => return Err(e.into()),
         };
+        // A pack prepared by an older script keeps its own choices; only fallbacks it never knew are added.
+        for (key, model) in builtin["defaults"].as_object().into_iter().flatten() {
+            if manifest["defaults"][key].is_null() { manifest["defaults"][key] = model.clone(); }
+        }
         let bindings = dir.join("bindings.json");
         if bindings.is_file() {
             let overrides: HashMap<String, Value> = serde_json::from_reader(std::fs::File::open(bindings)?)?;
@@ -127,7 +132,14 @@ impl Catalog {
             return DeviceKind::Desktop;
         }
         let fallback = if !machine.kind.on_rack() && self.binding(machine, "display").is_some() { DeviceKind::Desktop } else { machine.kind };
-        self.binding(machine, "computer").and_then(|key| self.indices.get(key)).map_or(fallback, |i| {
+        // A name or model id the pack does not know still gets the nearest product, so every device shows a body.
+        let family = match fallback {
+            DeviceKind::Laptop => Some(Model::Laptop), DeviceKind::Air => Some(Model::Air), DeviceKind::Pro => Some(Model::Pro),
+            DeviceKind::Mini => Some(Model::Mini), DeviceKind::MiniM4 => Some(Model::MiniM4), DeviceKind::Desktop => None,
+        };
+        self.binding(machine, "computer")
+            .or_else(|| self.manifest["defaults"][family?.key()].as_str())
+            .and_then(|key| self.indices.get(key)).map_or(fallback, |i| {
             match self.assets[*i].model {
                 Model::Pro => DeviceKind::Pro, Model::Air => DeviceKind::Air, Model::Laptop => DeviceKind::Laptop,
                 Model::Mini => DeviceKind::Mini, Model::MiniM4 => DeviceKind::MiniM4, _ => machine.kind,
@@ -243,5 +255,27 @@ mod tests {
         assert_eq!(catalog.resolve(&machine, Model::Monitor), Some(0));
         assert_eq!(catalog.resolve(&machine, Model::Tower), Some(1));
         assert_eq!(catalog.resolve(&machine, Model::Mini), None);
+    }
+
+    #[test]
+    fn an_unbound_device_takes_the_nearest_product_from_an_old_pack() {
+        let dir = std::env::temp_dir().join(format!("kasadesk-old-pack-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut old: Value = serde_json::from_str(include_str!("../../scripts/official-models.json")).unwrap();
+        old["defaults"] = json!({"mini-m4": "mini-m4", "mini-display": "studio-display"});
+        std::fs::write(dir.join("catalog.json"), old.to_string()).unwrap();
+        let catalog = Catalog::open(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let machine = |label: &str, kind| Machine {
+            display_name: None, label: label.into(), kind, model_id: None,
+            kasanet: Value::Null, fresh: false, account: None, rgb_owner: None,
+        };
+        let laptop = machine("맥북", DeviceKind::Laptop);
+        assert_eq!(catalog.kind(&laptop), DeviceKind::Pro);
+        assert_eq!(catalog.resolve(&laptop, Model::Pro), catalog.indices.get("m4").copied());
+        let desktop = machine("work pc", DeviceKind::Desktop);
+        assert_eq!(catalog.kind(&desktop), DeviceKind::Desktop);
+        assert_eq!(catalog.resolve(&desktop, Model::Monitor), catalog.indices.get("aw3821dw").copied());
+        assert_eq!(catalog.resolve(&desktop, Model::Tower), None);
     }
 }
