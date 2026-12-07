@@ -4,11 +4,11 @@
     <title>KasaDesk</title>
     <link>https://2rami.github.io/kasadesk/appcast-win.xml</link>
     <item>
-      <title>0.1.15</title>
-      <pubDate>Wed, 02 Dec 2026 06:53:41 GMT</pubDate>
-      <sparkle:version>0.1.15</sparkle:version>
-      <sparkle:shortVersionString>0.1.15</sparkle:shortVersionString>
-      <enclosure url="https://github.com/2rami/kasadesk/releases/download/v0.1.15/KasaDesk-0.1.15-windows-x86_64.msi" sparkle:os="windows" sparkle:edSignature="e9qMAEcpN6Pf48doqSdnMkbyUilLDV9Lw144N7rpV9gIlFM94V5V4nGLDJzyF0Hv4EtNbebdIwiqLKTxKcx1AA==" length="16084992" type="application/octet-stream"/>
+      <title>0.1.17</title>
+      <pubDate>Mon, 07 Dec 2026 05:07:12 GMT</pubDate>
+      <sparkle:version>0.1.17</sparkle:version>
+      <sparkle:shortVersionString>0.1.17</sparkle:shortVersionString>
+      <enclosure url="https://github.com/2rami/kasadesk/releases/download/v0.1.17/KasaDesk-0.1.17-windows-x86_64.msi" sparkle:os="windows" sparkle:edSignature="tCX4UrJQtQw0GMH1lzU14vNZtEDl1/mXHYNa2lzPicwFMoVW91iS5aRwqeCYC7TdA5mZjMkCfmIyQDASCu29Bw==" length="16207872" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
