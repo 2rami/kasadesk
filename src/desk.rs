@@ -98,8 +98,9 @@ impl Win {
         (s.width as f32 / scale, s.height as f32 / scale)
     }
 
-    fn room_cursor(&self, count: usize) {
-        self.window.set_cursor(if self.room.on_help(self.cursor) || self.room.on_weather_source(self.cursor) || self.room.pointer_on_device() || self.room.pointer_on_page(count) {
+    fn room_cursor(&self, machines: &[Machine], net: &Net) {
+        let device = self.room.pointer_on_device() && self.room.hit().is_none_or(|i| enterable(net, machines, i));
+        self.window.set_cursor(if self.room.on_help(self.cursor) || self.room.on_weather_source(self.cursor) || device || self.room.pointer_on_page(machines.len()) {
             CursorIcon::Pointer
         } else {
             CursorIcon::Default
@@ -601,7 +602,7 @@ impl Desk {
                     if w.room.click_page(&self.machines) {
                         true
                     } else {
-                        if let Some(index) = w.room.hit() {
+                        if let Some(index) = w.room.hit().filter(|&i| enterable(&self.net, &self.machines, i)) {
                             if w.room.dive(index) {
                                 w.window.set_cursor(CursorIcon::Default);
                                 w.window.request_redraw();
@@ -612,7 +613,7 @@ impl Desk {
                 }
                 _ => return,
             };
-            w.room_cursor(self.machines.len());
+            w.room_cursor(&self.machines, &self.net);
             if redraw {
                 w.window.request_redraw();
             }
@@ -801,7 +802,7 @@ impl Desk {
             w.window.request_redraw();
         } else if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
             if !repeat {
-                if let Some(index) = w.room.selected() {
+                if let Some(index) = w.room.selected().filter(|&i| enterable(&self.net, &self.machines, i)) {
                     if w.room.dive(index) {
                         w.window.request_redraw();
                     }
@@ -1008,7 +1009,7 @@ impl ApplicationHandler<Ev> for Desk {
                     for w in self.windows.values_mut().filter(|w| w.label.is_none()) {
                         if reflow {
                             w.room.reflow(w.logical(), &self.machines);
-                            w.room_cursor(self.machines.len());
+                            w.room_cursor(&self.machines, &self.net);
                         }
                         w.window.request_redraw();
                     }
@@ -1038,7 +1039,7 @@ impl ApplicationHandler<Ev> for Desk {
                     w.gpu.resize(size.width, size.height);
                     if w.label.is_none() {
                         w.room.reflow(w.logical(), &self.machines);
-                        w.room_cursor(self.machines.len());
+                        w.room_cursor(&self.machines, &self.net);
                     }
                     w.window.request_redraw();
                 }
@@ -1058,7 +1059,7 @@ impl ApplicationHandler<Ev> for Desk {
                     w.gpu.resize(size.width, size.height);
                     if w.label.is_none() {
                         w.room.reflow(w.logical(), &self.machines);
-                        w.room_cursor(self.machines.len());
+                        w.room_cursor(&self.machines, &self.net);
                     }
                     w.window.request_redraw();
                 }
@@ -1209,6 +1210,11 @@ fn schedule(next: &mut Option<Instant>, at: Instant) {
     if next.is_none_or(|t| at < t) {
         *next = Some(at);
     }
+}
+
+/// 이 기기 자신은 방에서만 비춘다 — 원격 보기로 들어가면 제 화면을 다시 비추고, 그 창에서 누른 자리가 실제 화면의 같은 창 위로 떨어진다.
+fn enterable(net: &Net, machines: &[Machine], index: usize) -> bool {
+    machines.get(index).is_some_and(|m| !net.is_here(m))
 }
 
 /// Windows 새 판 칩 — 로그인 칩 아래. 누르면 설치기를 맡기고 끝난다(설치 뒤 다시 뜬다).

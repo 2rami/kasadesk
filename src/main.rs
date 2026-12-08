@@ -168,8 +168,8 @@ fn main() -> anyhow::Result<()> {
                         reported = Some((Instant::now(), handle.block_on(account::report_ids(&client, cred, &me))));
                     }
                     registered.retain(|id, _| account_rooms.iter().any(|m| m.account.as_ref() == Some(id)));
-                    for id in account_rooms.iter().filter(|m| m.fresh && m.kasanet["view_id"].as_str() != Some(me.as_str()))
-                        .filter_map(|m| m.account.as_ref()) {
+                    // 이 기기 본 앱도 계정 등록을 받아야 화면 서비스가 이 보기 앱을 들인다 — 명부로 배우는 보기 앱 id 는 남의 기기 것뿐이다.
+                    for id in account_rooms.iter().filter(|m| m.fresh).filter_map(|m| m.account.as_ref()) {
                         if session.revision() != generation { break; }
                         if registered.get(id).is_none_or(|(at, ok)| at.elapsed() >= if *ok { REGISTER_EVERY } else { REGISTER_RETRY }) {
                             let ok = handle.block_on(account::register(&client, cred, id, &me)).is_some();
