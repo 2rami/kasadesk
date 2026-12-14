@@ -1,7 +1,15 @@
-# KasaDesk
+# 카사데스크 (KasaDesk)
 
-다른 기기의 화면을 보는 작은 앱이에요. [카사텀](https://github.com/2rami/kasaterm)의 카사넷으로 그 기기의 화면 서비스에 바로 붙고,
-카사텀과 따로 돌아서 이 기기나 그 기기의 카사텀이 다시 떠도 화면이 끊기지 않아요.
+카사데스크는 카사넷으로 연결된 다른 PC와 맥의 화면을 보고 조작하는 앱이에요. 연결된 기기를 3D 방에서 고를 수 있어요.
+
+## 설치
+
+1. **카사런처로 설치·업데이트.** [카사런처 안내](https://kasa.page/#launcher)에서 운영체제를 확인하고 [카사런처 다운로드](https://github.com/2rami/kasalauncher/releases/latest)에서 런처를 받아 **카사데스크**를 선택해요.
+2. **GitHub에서 직접 받기.** [카사데스크 최신 릴리스](https://github.com/2rami/kasadesk/releases/latest)의 Assets에서 macOS(Apple Silicon)는 `.dmg`를 받아 앱을 응용 프로그램 폴더로 옮겨요. Windows(x64)는 `.msi`를 실행해요.
+
+## 사용하기
+
+같은 KASA 계정으로 로그인하면 등록한 기기가 표시돼요. 카사텀에서 「화면 보기」를 선택해 설치된 카사데스크를 열 수도 있어요.
 
 - 고르기 화면은 강변 도시를 내려다보는 방이에요. 창틀과 기기는 선명하게, 먼 강변은 부드럽게 보여요. 서울의 현재 날씨를 15분마다 받아 맑은 하늘, 구름, 안개, 비, 눈, 뇌우와 우박을 창밖에 그려요. 자작나무 책상에 맥북과 데스크톱을 놓고 맥미니마다 별도 책상과 Studio Display를 배치해요.
   WASD로 이동하고, 휠로 앞뒤를 오가고, 오른쪽 버튼을 누른 채 드래그해 둘러봐요. Home은 처음 시점으로 돌아가고 R은 날씨 움직임을 멈추거나 다시 재생해요. 기기에 포인터를 올리면 이름표와 받침 조명이 바뀌어요.
@@ -11,20 +19,11 @@
   구형 Windows 화면 서비스가 원본 H.264 영상을 보내면 최대 3840×2160(세로 화면 포함)까지 받아 해당 미리보기 크기로 줄여요. 화면 기록 권한이 뒤늦게 허용되면 방에 보이는 기기는 거절 후 60초가 지난 다음 다시 연결해요.
 - 원격 영상 위아래에 검은 여백이 있을 때, 영상 안에서 포인터를 위로 밀면 원격 화면의 첫 줄에, 아래로 밀면 마지막 줄에 붙어요. 원격 메뉴 막대나 독을 열고 다시 영상 쪽으로 움직여 항목을 선택해요. KasaDesk 상단 버튼을 쓰려면 해당 버튼 아래에서 영상 상단에 닿은 뒤 계속 위로 미세요. **조작 중**을 눌러 보기 모드로 바꾸면 여백도 자유롭게 오갈 수 있어요.
 - 오른쪽 위 계정 버튼에서 표시 이름·계정 ID와 현재 목록의 계정 기기 수를 확인해요. 로그아웃은 계정 메뉴에서 따로 선택해요. 오른쪽 아래 **조작법**에서 이동 키를 확인할 수 있어요.
-- 같은 카사계정으로 로그인하면 계정에 등록된 PC와 맥이 표시돼요. 꺼져 있거나 연결이 끊긴 기기는 오프라인으로 남아요. 로그인 전에는 이 기기의 카사텀 명부를 써요.
+- 같은 KASA 계정으로 로그인하면 계정에 등록된 PC와 맥이 표시돼요. 꺼져 있거나 연결이 끊긴 기기는 오프라인으로 남아요. 로그인 전에는 이 기기의 카사텀 명부를 써요.
 - 보내는 쪽 카사텀은 이 앱의 키를 「보기 전용」으로만 받아요 — 화면만 보이고 포트 돌리기는 못 열어요.
 
 설계와 규약은 카사텀 문서 [`docs/screen-service-split.md`](https://github.com/2rami/kasaterm/blob/main/docs/screen-service-split.md)
 「보기 앱 KasaDesk」에 있어요.
-
-## 설치
-
-[릴리스](https://github.com/2rami/kasadesk/releases/latest)에서 받아요.
-
-- 맥: `KasaDesk-<판>-macos-arm64.dmg` — 앱을 응용 프로그램 폴더로 옮겨요(공증된 Developer ID 판).
-- Windows: `KasaDesk-<판>-windows-x86_64.msi` — `Program Files\KasaDesk` 에 깔리고 시작 메뉴에 「KasaDesk」가 생겨요.
-
-카사텀의 「화면 보기」는 깔린 KasaDesk 를 그 기기로 띄우고, 없으면 카사텀 안 화면 탭으로 열어요.
 
 ## 모바일
 
@@ -122,19 +121,20 @@ KasaDesk에서 `python3 scripts/pair-rgb.py SSH별칭 카사넷기기ID`로 연�
 
 ## 업데이트
 
-카사텀과 같은 길이에요. 피드는 이 저장소의 Pages 에서 나가고, 판마다 이 앱 전용 EdDSA 키로 서명해요.
+카사런처에서 업데이트를 관리할 수 있어요. 앱 자체 업데이트도 지원하며, 피드는 이 저장소의 GitHub Pages에서 제공해요.
 
 - 맥: 번들 안 Sparkle 이 [`appcast.xml`](https://2rami.github.io/kasadesk/appcast.xml)을 한 시간마다 보고, 새 판을 받아 두었다가 끌 때 갈아 끼워요. 앱 메뉴 「업데이트 확인…」을 누르면 끌 때까지 기다리지 않고 지금 받아 설치해요.
 - Windows: 앱이 [`appcast-win.xml`](https://2rami.github.io/kasadesk/appcast-win.xml)을 한 시간마다 보고, 새 판 MSI 를 받아 서명을
   확인한 뒤 고르기 화면에 「새 판」 칩을 띄워요. 칩을 누르거나 앱을 끄면 깔아요.
 
-## 굽기
+## 소스에서 빌드
 
 공용 크레이트(`kasa-castview`·`kasa-net`·`kasa-gridview` 등)는 카사텀 서브모듈(`kasaterm/`)의 고정 커밋에서 받아요.
 카사텀 글꼴이 git-lfs 라 서브모듈에서 글꼴만 따로 받아야 해요.
 
 ```sh
 git clone --recurse-submodules https://github.com/2rami/kasadesk
+cd kasadesk
 git -C kasaterm lfs pull --include="crates/kasa-gridview/assets/fonts/*"
 cargo run                      # 개발 실행
 ./scripts/bundle-mac.sh        # dist/KasaDesk.app (서명 없으면 ad-hoc)
@@ -157,3 +157,7 @@ Developer ID 열쇠고리·공증 프로필·EdDSA 개인키는 릴리스 기계
 ## 라이선스
 
 [MIT 라이선스](LICENSE). 강변 배경과 창문 날씨 효과의 출처는 [강변 배경 제작 기록](assets/river-sunshower.md)에 있어요.
+
+---
+
+[kasa.page](https://kasa.page/) · [이용약관](https://kasa.page/terms/) · [개인정보처리방침](https://kasa.page/privacy/) · 문의 [support@kasa.page](mailto:support@kasa.page)
