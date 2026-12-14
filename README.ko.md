@@ -62,20 +62,6 @@ KASA 계정으로 로그인하면 그 계정에 등록된 컴퓨터가 목록에
 
 Wake-on-LAN은 같은 LAN 안에서만 되고, PC의 펌웨어와 유선 랜에서 WoL이 켜져 있어야 한다. 밖에서 깨울 때는 `program`에 쓰던 켜기 도구를 적는다.
 
-## 조명과 LCD
-
-이 기능은 HYTE Y60으로 맞춘 PC 한 대를 기준으로 만들었다. 그 Windows PC에서 [RGB Control](https://github.com/2rami/rgb-control)이 돌고 카사텀이 로그인돼 있으면, 방에 팬 여섯 개가 달린 본체가 나타난다. 본체를 누르거나 `L`을 누르면 조명판이 열린다.
-
-- 팬: 효과 11가지 중 하나, 단색과 숨쉬기 효과의 색, 켜기와 끄기.
-- GPU와 램: NEPTUNE 카드와 Trident Z5 두 개의 고정 색. GPU 온도와 사용률도 보인다.
-- Logitech G560: 위성 스피커 두 대에 같은 고정 색.
-- Philips Hue: 방이나 구역마다 전원, 밝기, 장면, 색. PC 색을 따라가게 할 수도 있다.
-- Kraken LCD: 상태판, PC 색, 미러, 유튜브 링크 중 하나. 수온과 펌프, 팬 RPM도 보인다.
-
-화면: [팬](docs/screenshots/pc-light.webp) · [GPU](docs/screenshots/gpu-light.webp) · [램](docs/screenshots/ram-light.webp) · [G560](docs/screenshots/g560.webp) · [Hue](docs/screenshots/hue-room.webp) · [Kraken](docs/screenshots/kraken-screen.webp)
-
-예전 브리지로 SSH 페어링한 PC도 그대로 쓸 수 있다. [RGB Control과 카사데스크](https://github.com/2rami/rgb-control/blob/master/KasaDesk.md)를 본다.
-
 ## 기기 모형
 
 Apple과 Dell이 제품 페이지에 올린 3D 모델로 컴퓨터를 그릴 수 있다. Python 3과 Blender 4.4 이상이 깔린 상태에서 저장소 루트에서 아래를 실행하고 카사데스크를 연다.
@@ -86,18 +72,18 @@ python3 scripts/prepare-models.py
 
 스크립트는 [scripts/official-models.json](scripts/official-models.json)에 적힌 원본을 받아 SHA-256을 확인하고 메시와 텍스처를 변환한다. Blender 경로는 `--blender`로 준다. 모델은 macOS에서 `~/Library/Application Support/KasaDesk/Models`, Windows에서 `%LOCALAPPDATA%/KasaDesk/Models`에 들어가고, `KASADESK_MODEL_DIR`을 주면 그 폴더를 쓴다.
 
-맞는 모델이 없어도 이름으로 짐작해 MacBook Pro, Mac mini, 모니터 모형으로 보여 준다. 조립 PC를 연결하려면 모델 폴더에 `bindings.json`을 둔다. 키는 카사넷이나 계정 기기 ID, 또는 명부 이름이다.
+맞는 모델이 없어도 이름으로 짐작해 MacBook Pro, Mac mini, 모니터 모형으로 보여 준다. 컴퓨터마다 모형을 직접 고르려면 모델 폴더에 `bindings.json`을 둔다. 키는 카사넷이나 계정 기기 ID, 또는 명부 이름이다.
 
 ```json
 {
-  "작업용 PC": { "display": "aw3821dw", "case": "hyte-y60" },
+  "작업용 PC": { "display": "aw3821dw" },
   "작업용 맥북": { "computer": "m4" }
 }
 ```
 
 ## 모바일
 
-[`mobile/`](mobile/README.md)에는 iPhone, iPad, Android용 Flutter 앱인 카사데스크 모바일이 있다. 같은 방과 기기 목록, 직접 터치와 트랙패드 방식의 원격 보기, 한글 키보드, 조명판을 쓸 수 있다. 스토어 배포는 없으니 그 폴더에서 직접 빌드한다.
+[`mobile/`](mobile/README.md)에는 iPhone, iPad, Android용 Flutter 앱인 카사데스크 모바일이 있다. 같은 방과 기기 목록, 직접 터치와 트랙패드 방식의 원격 보기, 한글 키보드를 쓸 수 있다. 스토어 배포는 없으니 그 폴더에서 직접 빌드한다.
 
 ## 소스에서 빌드
 

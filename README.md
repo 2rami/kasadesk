@@ -64,20 +64,6 @@ Click the power button on a tower or the **전원** (Power) chip to wake a compu
 
 Wake-on-LAN works from the same LAN and needs WoL turned on in the PC's firmware and wired network adapter. From outside, point `program` at your own wake tool.
 
-## Lighting and LCD
-
-This part is built around one PC, a HYTE Y60 build. With [RGB Control](https://github.com/2rami/rgb-control) running on that Windows PC and KasaTerm signed in, the case appears in the room with its six fans. Click the case or press `L` to open the lighting panel.
-
-- Fans: one of 11 effects, a color for solid and breathing effects, on and off.
-- GPU and RAM: a fixed color for the NEPTUNE card and for both Trident Z5 sticks, with GPU temperature and load.
-- Logitech G560: one fixed color for both satellite speakers.
-- Philips Hue: power, brightness, scene and color for each room or zone, and an option to follow the PC's color.
-- Kraken LCD: status, PC color, mirror or a YouTube link, with coolant temperature and pump and fan RPM.
-
-Screens: [fans](docs/screenshots/pc-light.webp) · [GPU](docs/screenshots/gpu-light.webp) · [RAM](docs/screenshots/ram-light.webp) · [G560](docs/screenshots/g560.webp) · [Hue](docs/screenshots/hue-room.webp) · [Kraken](docs/screenshots/kraken-screen.webp)
-
-PCs paired over SSH with the older bridge still work. See [RGB Control and KasaDesk](https://github.com/2rami/rgb-control/blob/master/KasaDesk.md).
-
 ## Device models
 
 KasaDesk can draw your computers with the 3D models Apple and Dell publish on their product pages. With Python 3 and Blender 4.4 or later installed, run this from the repository root and open KasaDesk:
@@ -88,18 +74,18 @@ python3 scripts/prepare-models.py
 
 The script downloads the files listed in [scripts/official-models.json](scripts/official-models.json), checks their SHA-256 and converts meshes and textures. Use `--blender` to give a Blender path. Models go to `~/Library/Application Support/KasaDesk/Models` on macOS and `%LOCALAPPDATA%/KasaDesk/Models` on Windows, or to `KASADESK_MODEL_DIR` when it is set.
 
-Without a matching model, a computer still appears as a MacBook Pro, a Mac mini or a monitor, guessed from its name. To map a custom-built PC, add `bindings.json` to the model folder. Keys are KasaNet or account device IDs, or names from the machine list.
+Without a matching model, a computer still appears as a MacBook Pro, a Mac mini or a monitor, guessed from its name. To pick the model for a computer yourself, add `bindings.json` to the model folder. Keys are KasaNet or account device IDs, or names from the machine list.
 
 ```json
 {
-  "Work PC": { "display": "aw3821dw", "case": "hyte-y60" },
+  "Work PC": { "display": "aw3821dw" },
   "Work MacBook": { "computer": "m4" }
 }
 ```
 
 ## Mobile
 
-[`mobile/`](mobile/README.md) holds KasaDesk Mobile, a Flutter app for iPhone, iPad and Android. It has the same room and device list, a remote view with direct touch and trackpad modes, a Hangul keyboard and the lighting panel. There is no store release, so build it from that folder.
+[`mobile/`](mobile/README.md) holds KasaDesk Mobile, a Flutter app for iPhone, iPad and Android. It has the same room and device list, a remote view with direct touch and trackpad modes, and a Hangul keyboard. There is no store release, so build it from that folder.
 
 ## Build from source
 
