@@ -145,6 +145,7 @@ pub struct Desk {
     power_routes: crate::wake::Routes,
     power_states: HashMap<String, (Instant, PowerState)>,
     rgb_config: Option<Arc<crate::rgb::Config>>,
+    awake: crate::awake::Awake,
     /// 받아 둔 새 판과 그 칩 자리(그린 뒤에 생긴다).
     #[cfg(windows)]
     update: Option<(String, Option<(f32, f32, f32, f32)>)>,
@@ -180,6 +181,7 @@ impl Desk {
             power_routes,
             power_states: HashMap::new(),
             rgb_config: crate::rgb::Config::load(),
+            awake: Default::default(),
             #[cfg(windows)]
             update: None,
             #[cfg(windows)]
@@ -1134,6 +1136,7 @@ impl ApplicationHandler<Ev> for Desk {
             self.picker_probe(action);
         }
         self.sync();
+        self.awake.hold(self.windows.values().any(|w| w.view.is_some()));
         let mut views: Vec<&mut ScreenView> = self.windows.values_mut().filter_map(|w| w.view.as_mut()).collect();
         if self.test.tick(&mut views) {
             event_loop.exit();

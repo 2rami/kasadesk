@@ -7,6 +7,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod account;
+mod awake;
 mod desk;
 mod ipc;
 mod login;
