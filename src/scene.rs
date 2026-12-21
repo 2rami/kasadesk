@@ -18,10 +18,14 @@ use crate::text::{fit, Ui};
 use mesh::{Model, Plan};
 
 const BOTTOM: f32 = 52.0;
-use crate::theme::{CLOUD as TEXT, INK as TAG, MIST as MUTE, RAIN as LIVE};
+use crate::glass::{self, Chip, Icon, Lead, GLYPH, HOVER};
+use crate::theme::{CLOUD as TEXT, MIST as MUTE, RAIN as LIVE};
 const IDLE: [u8; 4] = [159, 174, 191, 255];
 /// 다가가며 덮는 색 — 보기 화면 바탕(`desk::BG`)과 같다.
 const FADE: [u8; 3] = [24, 24, 27];
+/// 「조작법」 단추 폭 — 조명 패널의 닫힌 단추가 그 왼쪽에 붙는다.
+pub const HELP_W: f32 = 96.0;
+const STEM: [u8; 4] = [22, 28, 34, 200];
 /// 한 방에 놓는 기기 수 — 넘치면 장을 넘긴다.
 const PAGE: usize = 10;
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -786,8 +790,8 @@ impl Room {
     fn paging(&self, total: usize) -> Option<(usize, [Rect; 2])> {
         let (width, height) = self.layout.as_ref()?.window;
         let last = last_page(total);
-        let y = height - BOTTOM - 34.0;
-        (last > 0).then(|| (last, [(width * 0.5 - 62.0, y, 30.0, 28.0), (width * 0.5 + 32.0, y, 30.0, 28.0)]))
+        let y = height - BOTTOM - 37.0;
+        (last > 0).then(|| (last, [(width * 0.5 - 70.0, y, 34.0, 34.0), (width * 0.5 + 36.0, y, 34.0, 34.0)]))
     }
 
     pub fn pointer_on_page(&self, total: usize) -> bool {
@@ -924,6 +928,8 @@ impl Room {
         let calm = 1.0 - dive.map_or(0.0, |(_, t, _)| smooth(0.0, 0.3, t));
 
         let home = home_view.frame(layout.window);
+        // 방 위에 뜨는 것은 다 그린 뒤 한 번에 흐린다 — 기기로 들어가는 동안 함께 사라진다.
+        let floating = g.chrome_mark();
         let mut tags = Vec::new();
         if calm > 0.0 && editing.is_none() {
             // 고른 기기 먼저 제자리에, 나머지는 겹치면 위로 비켜 쌓는다 — 이름을 접지 않는다.
@@ -977,11 +983,11 @@ impl Room {
             for &((_, y, _, h), _, at, _, _) in &placed {
                 let stem = at.y - (y + h);
                 if stem > 0.0 {
-                    g.rect(at.x - 1.0, y + h, 2.0, stem, fade(TAG, calm * 0.8));
+                    g.rect(at.x - 1.0, y + h, 2.0, stem, STEM);
                 }
             }
             for (rect, index, _, focus, tag) in placed {
-                tag.draw(g, ui, rect, focus, calm);
+                tag.draw(g, ui, rect, focus);
                 tags.push((rect, index));
             }
         }
@@ -998,8 +1004,8 @@ impl Room {
                 let width = ui.measure(g, label, 11.0, true) + 18.0;
                 g.round_rect_stroke(at.x - 7.0, at.y - 7.0, 14.0, 14.0, 7.0, 1.5, [254, 211, 150, 245]);
                 g.rect(at.x + 7.0, at.y - 0.75, 10.0, 1.5, [254, 211, 150, 245]);
-                g.round_rect_fill(at.x + 16.0, at.y - 10.0, width, 20.0, 4.0, [26, 34, 38, 238]);
-                ui.draw(g, at.x + 25.0, at.y - 5.6, label, 11.0, [254, 211, 150, 255], true);
+                glass::capsule(g, None, (at.x + 16.0, at.y - 11.0, width + 4.0, 22.0), 11.0, glass::PANEL);
+                ui.draw(g, at.x + 27.0, at.y - 5.6, label, 11.0, [254, 211, 150, 255], true);
             }
         }
         self.weather_link = None;
@@ -1007,59 +1013,62 @@ impl Room {
             let caption = weather.caption();
             let caption_w = ui.measure(g, &caption, 13.0, true);
             let source_w = ui.measure(g, "Open-Meteo", 10.0, false);
-            let w = 53.0 + if weather.has_source() { caption_w.max(source_w) } else { caption_w };
-            let h = if weather.has_source() { 45.0 } else { 36.0 };
-            g.round_rect_fill(16.0, 16.0, w, h, 14.0, fade(TAG, calm));
-            crate::theme::weather_icon(g, 25.0, 16.0 + (h-28.0)*0.5, calm, weather.conditions().sky, frame.indoor > 0.85);
-            ui.draw(g, 57.0, if weather.has_source() { 23.0 } else { 27.0 }, &caption, 13.0, fade(TEXT,calm), true);
+            let w = 58.0 + if weather.has_source() { caption_w.max(source_w) } else { caption_w };
+            let h = if weather.has_source() { 46.0 } else { 36.0 };
+            glass::capsule(g, None, (16.0, 16.0, w, h), h / 2.0, glass::ROOM);
+            let (icon, tint) = weather_glyph(weather.conditions().sky, frame.indoor > 0.85);
+            glass::icon(g, icon, (40.0, 16.0 + h / 2.0), 22.0, tint);
+            ui.draw(g, 59.0, if weather.has_source() { 23.0 } else { 27.0 }, &caption, 13.0, TEXT, true);
             if weather.has_source() {
-                ui.draw(g, 57.0, 41.0, "Open-Meteo", 10.0, fade(MUTE,calm), false);
-                self.weather_link = Some((54.0, 38.0, source_w+7.0, 19.0));
+                ui.draw(g, 59.0, 41.0, "Open-Meteo", 10.0, MUTE, false);
+                self.weather_link = Some((56.0, 38.0, source_w+7.0, 19.0));
             }
         }
         if machines.is_empty() {
             let text = if app_alive { "카사텀 명부에 기기를 추가하세요" } else { "카사텀을 띄우거나 로그인하면 기기가 보여요" };
             let desk = home.project(vec3((layout.plan.desk.0 + layout.plan.desk.1) / 2.0, mesh::DESK_Y + 3.0, 0.0));
-            let w = ui.measure(g, text, 14.0, false) + 32.0;
-            g.round_rect_fill(desk.x - w / 2.0, desk.y - 18.0, w, 36.0, 18.0, TAG);
-            ui.draw(g, desk.x - w / 2.0 + 16.0, desk.y - 9.0, text, 14.0, TEXT, false);
+            let chip = Chip { size: 14.0, bold: false, ..Chip::room(Lead::Nothing, text) };
+            let w = chip.width(g, ui);
+            chip.draw(g, ui, None, (desk.x - w / 2.0, desk.y - 18.0, w, 36.0), false);
         }
         if let Some((last, [left, right])) = paging {
-            for ((x, y, w, h), mark, enabled) in [(left, "‹", self.page > 0), (right, "›", self.page < last)] {
-                g.round_rect_fill(x, y, w, h, 14.0, TAG);
-                let mw = ui.measure(g, mark, 18.0, true);
-                ui.draw(g, x + (w - mw) / 2.0, y + 3.0, mark, 18.0, if enabled { TEXT } else { IDLE }, true);
+            for (r, icon, enabled) in [(left, Icon::Back, self.page > 0), (right, Icon::Forward, self.page < last)] {
+                glass::capsule(g, None, r, r.3 / 2.0, glass::ROOM);
+                if enabled && self.pointer.is_some_and(|p| contains(r, p)) {
+                    glass::well(g, (r.0 + 3.0, r.1 + 3.0, r.2 - 6.0, r.3 - 6.0), HOVER);
+                }
+                glass::icon(g, icon, (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0), 18.0, if enabled { GLYPH } else { [255, 255, 255, 90] });
             }
             let pages = format!("{}/{}", self.page + 1, last + 1);
-            let pw = ui.measure(g, &pages, 12.0, false);
-            ui.draw(g, width * 0.5 - pw / 2.0, left.1 + 7.0, &pages, 12.0, MUTE, false);
+            let pw = ui.measure(g, &pages, 12.0, true);
+            ui.draw(g, width * 0.5 - pw / 2.0, left.1 + 10.0, &pages, 12.0, TEXT, true);
         }
         self.help_button = None;
         if editing.is_none() {
             let y = height - 50.0;
-            let x = width - 89.0;
-            self.help_button = Some((x, y, 73.0, 34.0));
-            g.round_rect_fill(x,y,73.0,34.0,12.0,fade(TAG,calm));
-            ui.draw(g,x+17.0,y+10.0,"조작법",13.0,fade(TEXT,calm),true);
+            let help = (width - 16.0 - HELP_W, y, HELP_W, 34.0);
+            self.help_button = Some(help);
+            let hover = self.show_help || self.pointer.is_some_and(|p| contains(help, p));
+            Chip::room(Lead::Icon(Icon::Help, GLYPH), "조작법").draw(g, ui, None, help, hover);
             if self.show_help {
-                let left = width - 208.0;
-                let top = y - 166.0;
-                g.round_rect_fill(left,top,192.0,158.0,12.0,TAG);
+                let panel = (width - 216.0, y - 174.0, 200.0, 166.0);
+                glass::capsule(g, None, panel, 18.0, glass::PANEL);
                 let controls = [("이동","W A S D"),("앞뒤로 이동","스크롤"),("시점 회전","우클릭 드래그"),
                     ("시점 복귀","Home"),(if self.rain_paused { "날씨 재생" } else { "날씨 멈춤" },"R")];
                 for (i,(action,key)) in controls.iter().enumerate() {
-                    let line = top+14.0+i as f32*29.0;
-                    ui.draw(g,left+14.0,line,action,12.5,TEXT,false);
-                    let kw=ui.measure(g,key,12.0,true);
-                    ui.draw(g,left+178.0-kw,line,key,12.0,LIVE,true);
+                    let line = panel.1 + 18.0 + i as f32 * 29.0;
+                    ui.draw(g, panel.0 + 16.0, line, action, 12.5, TEXT, false);
+                    let kw = ui.measure(g, key, 12.0, true);
+                    ui.draw(g, panel.0 + panel.2 - 16.0 - kw, line, key, 12.0, LIVE, true);
                 }
             }
-            let foot = fit(g,ui,foot,12.0,false,width-224.0);
-            let fw=ui.measure(g,&foot,12.0,false)+30.0;
-            g.round_rect_fill(16.0,y,fw,34.0,12.0,fade(TAG,calm));
-            g.round_rect_fill(27.0,y+14.0,6.0,6.0,3.0,fade(if app_alive { LIVE } else { IDLE },calm));
-            ui.draw(g,39.0,y+11.0,&foot,12.0,fade(TEXT,calm),false);
+            // 오른쪽 아래 조명·조작법 칩 자리(약 250px)와 칩 안 여백을 비운다.
+            let foot = fit(g, ui, foot, 12.0, false, width - 316.0);
+            let chip = Chip { size: 12.0, bold: false, ..Chip::room(Lead::Dot(if app_alive { LIVE } else { IDLE }), &foot) };
+            let fw = chip.width(g, ui);
+            chip.draw(g, ui, None, (16.0, y, fw, 34.0), false);
         }
+        g.fade_since(floating, calm);
         overlay(g, ui, (width, height));
         if let Some((_, _, progress)) = dive {
             let a = smooth(0.62, 1.0, progress);
@@ -1115,32 +1124,45 @@ impl Tag<'_> {
         let (name, path) = self.lines(g, ui, focus);
         let name_w = ui.measure(g, &name, Self::text_size(focus), focus);
         let path_w = path.as_ref().map_or(0.0, |p| ui.measure(g, p, 11.5, false));
-        ((name_w + Self::DOT + 6.0).max(path_w) + 24.0, if focus { 46.0 } else { 26.0 })
+        ((name_w + Self::DOT + 6.0).max(path_w) + 28.0, if focus { 46.0 } else { 26.0 })
     }
 
     /// 기기 위에 뜨는 이름표.
-    fn draw(&self, g: &mut GridRenderer, ui: &mut Ui, (x, y, w, h): Rect, focus: bool, alpha: f32) {
-        let bg = fade(TAG, alpha);
+    /// 고르면 밝은 유리로 바꿔 띄운다 — 어두운 방에서 지금 들어갈 기기가 한눈에 보인다.
+    fn draw(&self, g: &mut GridRenderer, ui: &mut Ui, r: Rect, focus: bool) {
+        let (x, y, _, h) = r;
         let size = Self::text_size(focus);
         let (name, path) = self.lines(g, ui, focus);
-        g.round_rect_fill(x, y+1.5, w, h, 10.0, fade([20,30,28,65],alpha));
-        g.round_rect_fill(x, y, w, h, 10.0, if focus { fade(crate::theme::PAPER,alpha) } else { bg });
+        glass::capsule(g, None, r, if focus { 16.0 } else { h / 2.0 }, if focus { glass::LIGHT } else { glass::ROOM });
         let line = if focus { 7.0 } else { 5.5 };
-        let dot = fade(if self.live && focus { crate::theme::TEAL } else if self.live { LIVE } else { IDLE }, alpha);
-        g.round_rect_fill(x + 12.0, y + line + size * 0.6 - Self::DOT / 2.0, Self::DOT, Self::DOT, Self::DOT / 2.0, dot);
-        ui.draw(g, x + 12.0 + Self::DOT + 6.0, y + line, &name, size, fade(if focus { crate::theme::CHARCOAL } else { TEXT }, alpha), focus);
+        let dot = if self.live && focus { crate::theme::TEAL } else if self.live { LIVE } else { IDLE };
+        g.round_rect_fill(x + 14.0, y + line + size * 0.6 - Self::DOT / 2.0, Self::DOT, Self::DOT, Self::DOT / 2.0, dot);
+        ui.draw(g, x + 14.0 + Self::DOT + 6.0, y + line, &name, size, if focus { crate::theme::CHARCOAL } else { TEXT }, focus);
         if let Some(path) = path {
-            ui.draw(g, x + 12.0, y + 26.0, &path, 11.5, fade(crate::theme::SECONDARY, alpha), false);
+            ui.draw(g, x + 14.0, y + 26.0, &path, 11.5, crate::theme::SECONDARY, false);
         }
+    }
+}
+
+/// 날씨 아이콘과 그 빛깔 — 맑은 밤은 달.
+fn weather_glyph(sky: crate::weather::Sky, night: bool) -> (Icon, [u8; 4]) {
+    use crate::theme::{CLOUD, MIST, SUN};
+    use crate::weather::Sky;
+    match sky {
+        Sky::Clear if night => (Icon::Moon, [238, 234, 214, 255]),
+        Sky::Clear => (Icon::Sun, SUN),
+        Sky::Sunshower => (Icon::Sunshower, SUN),
+        Sky::Cloud => (Icon::Cloud, CLOUD),
+        Sky::Fog => (Icon::Fog, MIST),
+        Sky::Rain => (Icon::Rain, [150, 196, 240, 255]),
+        Sky::Snow => (Icon::Snow, CLOUD),
+        Sky::Storm => (Icon::Storm, SUN),
+        Sky::Hail => (Icon::Hail, MIST),
     }
 }
 
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.0 < b.0 + b.2 + 4.0 && b.0 < a.0 + a.2 + 4.0 && a.1 < b.1 + b.3 + 4.0 && b.1 < a.1 + a.3 + 4.0
-}
-
-fn fade(c: [u8; 4], alpha: f32) -> [u8; 4] {
-    [c[0], c[1], c[2], (f32::from(c[3]) * alpha.clamp(0.0, 1.0)) as u8]
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {

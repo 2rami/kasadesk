@@ -14,7 +14,8 @@ use super::{hex, parse_color, Color, Target, Fan, LightPart, Session, Snapshot, 
 use crate::text::Ui;
 
 type Rect = (f32, f32, f32, f32);
-use crate::theme::{CLOUD as TEXT, EDGE, INK, MIST as MUTED, RAIN, SUN as AMBER, SURFACE};
+use crate::glass::{self, Chip, Icon, Lead, FILL, LIT};
+use crate::theme::{CHARCOAL, CLOUD as TEXT, EDGE, INK, MIST as MUTED, RAIN, SUN as AMBER};
 const LCD: &str = "kasadesk:kraken-lcd";
 const PALETTE: [Color; 8] = [
     [255, 244, 226],
@@ -631,16 +632,16 @@ impl Panel {
             return;
         }
         if !self.open {
-            let r = (size.0 - 194.0, size.1 - 50.0, 100.0, 34.0);
-            fill(g, r, 12.0, INK);
-            fill(
-                g,
-                (r.0 + 10.0, r.1 + 12.0, 8.0, 8.0),
-                4.0,
-                if self.data.as_ref().is_some_and(|s| s.connected) { RAIN } else { MUTED },
-            );
-            ui.draw(g, r.0 + 25.0, r.1 + 10.0, "조명 · LCD", 13.0, TEXT, true);
-            self.hit(g, r, Action::Open);
+            let connected = self.data.as_ref().is_some_and(|s| s.connected);
+            let chip = Chip::room(Lead::Icon(Icon::Light, if connected { RAIN } else { MUTED }), "조명 · LCD");
+            let w = chip.width(g, ui);
+            let r = (size.0 - 16.0 - crate::scene::HELP_W - 8.0 - w, size.1 - 50.0, w, 34.0);
+            let focused = self.focus == Some(Action::Open);
+            chip.draw(g, ui, None, r, focused);
+            if focused {
+                outline(g, (r.0 - 2.0, r.1 - 2.0, r.2 + 4.0, r.3 + 4.0), r.3 / 2.0 + 2.0, RAIN);
+            }
+            self.hits.push((r, Action::Open));
             return;
         }
         let compact = size.1 < 500.0;
@@ -650,16 +651,14 @@ impl Panel {
         let y = ((size.1 - h) * 0.5).clamp(8.0, 140.0);
         let r = (x, y, w, h);
         self.body = Some(r);
-        fill(g, (x + 3.0, y + 7.0, w, h), 14.0, [4, 9, 13, 104]);
-        fill(g, r, 13.0, INK);
-        outline(g, r, 13.0, EDGE);
+        glass::capsule(g, None, r, 20.0, glass::PANEL);
         let pad = if compact { 13.0 } else { 20.0 };
         let l = x + pad;
         let iw = w - 2.0 * pad;
         let title = match self.tab { Tab::Cooling => "쿨러 화면", Tab::Pc => "PC 조명", Tab::Rooms => "Philips Hue", Tab::Speaker => "스피커 조명", _ => "본체 조명" };
         ui.draw(g, l, y + if compact { 10.0 } else { 20.0 }, title, if compact { 18.0 } else { 23.0 }, TEXT, true);
         let close = (x + w - pad - 25.0, y + if compact { 6.0 } else { 16.0 }, 26.0, 26.0);
-        center(g, ui, close, "×", 19.0, MUTED, false);
+        glass::close(g, close, false);
         self.hit(g, close, Action::Close);
         let speaker_tab = self.tab == Tab::Speaker;
         let connected = self.data.as_ref().is_some_and(|s| match self.tab {
@@ -686,14 +685,14 @@ impl Panel {
         ui.draw(g, close.0 - 53.0, close.1 + 6.0, status, 10.5, stat_col, true);
         let tab_y = y + if compact { 36.0 } else { 65.0 };
         let tab_h = if compact { 25.0 } else { 33.0 };
-        fill(g, (l, tab_y, iw, tab_h), 6.0, [25, 31, 32, 255]);
+        glass::field(g, (l, tab_y, iw, tab_h), tab_h / 2.0, false);
         let tabs = [("팬", Tab::Fans), ("램", Tab::Ram), ("GPU", Tab::Graphics), ("스피커", Tab::Speaker),
             ("방 조명", Tab::Rooms), ("PC 조명", Tab::Pc), ("LCD", Tab::Cooling)];
         let tab_w = iw / tabs.len() as f32;
         for (i, (label, page)) in tabs.into_iter().enumerate() {
             let tab = (l + 2.0 + i as f32 * tab_w, tab_y + 2.0, tab_w - 4.0, tab_h - 4.0);
             if self.tab == page {
-                fill(g, tab, 5.0, SURFACE);
+                glass::button(g, tab, glass::HOVER);
             }
             center(g, ui, tab, label, 12.5, if self.tab == page { TEXT } else { MUTED }, true);
             self.hit(g, tab, Action::Tab(page));
@@ -793,7 +792,7 @@ impl Panel {
     }
 
     fn color_status(g: &mut GridRenderer, ui: &mut Ui, card: Rect, mode: &str, color: Option<Color>) {
-        fill(g, card, 6.0, SURFACE);
+        fill(g, card, 10.0, FILL);
         let (x, y, _, h) = card;
         let yy = y + (h - 14.0) * 0.5;
         if let Some(c) = color {
@@ -856,9 +855,9 @@ impl Panel {
         for i in 0..6 {
             let r = (x + (i % 3) as f32 * (tw + gap), y + (i / 3) as f32 * (th + gap), tw, th);
             let selected = i == self.fan;
-            fill(g, r, 6.0, if selected { [41, 74, 64, 255] } else { SURFACE });
+            fill(g, r, 10.0, if selected { LIT } else { FILL });
             if selected {
-                outline(g, r, 6.0, RAIN)
+                outline(g, r, 10.0, RAIN)
             }
             let f = self.data.as_ref().map_or_else(Fan::default, |s| s.fans[i]);
             let d = if compact { 16.0 } else { 23.0 };
@@ -891,25 +890,24 @@ impl Panel {
         let sw = (w - 7.0 * 5.0) / 8.0;
         for (i, c) in PALETTE.into_iter().enumerate() {
             let r = (x + i as f32 * (sw + 5.0), py, sw, if compact { 19.0 } else { 28.0 });
-            fill(g, r, 5.0, rgba(c));
+            fill(g, r, 7.0, rgba(c));
             if parse_color(&self.draft) == Some(c) {
-                outline(g, (r.0 - 1.5, r.1 - 1.5, r.2 + 3.0, r.3 + 3.0), 6.0, TEXT);
+                outline(g, (r.0 - 1.5, r.1 - 1.5, r.2 + 3.0, r.3 + 3.0), 8.5, TEXT);
             }
             self.hit(g, r, Action::Swatch(i));
         }
         let cy = py + if compact { 26.0 } else { 39.0 };
         let ch = if compact { 28.0 } else { 36.0 };
         let field = (x, cy, w * 0.50 - 4.0, ch);
-        fill(g, field, 6.0, [11, 18, 22, 255]);
-        outline(g, field, 6.0, if self.typing { RAIN } else { EDGE });
+        glass::field(g, field, 10.0, self.typing);
         let sample = parse_color(&self.draft).unwrap_or([70, 80, 86]);
         fill(g, (x + 9.0, cy + (ch - 14.0) * 0.5, 14.0, 14.0), 4.0, rgba(sample));
         ui.draw(g, x + 30.0, cy + (ch - 13.0) * 0.5, &format!("#{}", self.draft), 13.0, TEXT, true);
         self.hit(g, field, Action::Hex);
         let apply = (x + w * 0.50 + 4.0, cy, w * 0.50 - 4.0, ch);
         let ready = self.ready() && parse_color(&self.draft).is_some();
-        fill(g, apply, 6.0, if ready { RAIN } else { SURFACE });
-        center(g, ui, apply, if self.pending.is_some() { "적용 중" } else if self.tab == Tab::Graphics && !self.ready() { "미리보기 전용" } else if self.tab == Tab::Graphics { "GPU 색 저장" } else { "색 적용" }, 13.0, if ready { INK } else { MUTED }, true);
+        glass::button(g, apply, if ready { glass::PROMINENT } else { FILL });
+        center(g, ui, apply, if self.pending.is_some() { "적용 중" } else if self.tab == Tab::Graphics && !self.ready() { "미리보기 전용" } else if self.tab == Tab::Graphics { "GPU 색 저장" } else { "색 적용" }, 13.0, if ready { CHARCOAL } else { MUTED }, true);
         if ready {
             self.hit(g, apply, Action::Apply);
         }

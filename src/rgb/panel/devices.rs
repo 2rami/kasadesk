@@ -1,4 +1,5 @@
-use super::{center, fill, outline, Action, GridRenderer, Panel, Rect, Ui, AMBER, EDGE, LCD, MUTED, RAIN, SURFACE, TEXT};
+use super::{center, fill, outline, Action, GridRenderer, Panel, Rect, Ui, AMBER, EDGE, LCD, MUTED, RAIN, TEXT};
+use crate::glass::{self, FILL, LIT};
 use crate::rgb::controls::{video_address, EFFECTS, SCREEN_MODES};
 use crate::rgb::{hex, LightPart, NAMES};
 use crate::text::fit;
@@ -18,9 +19,9 @@ impl Panel {
     }
 
     fn option(&mut self, g: &mut GridRenderer, ui: &mut Ui, rect: Rect, label: &str, selected: bool, action: Action, enabled: bool) {
-        fill(g, rect, 5.0, if selected { [41, 74, 64, 255] } else { SURFACE });
+        fill(g, rect, 8.0, if selected { LIT } else { FILL });
         if selected {
-            outline(g, rect, 5.0, RAIN);
+            outline(g, rect, 8.0, RAIN);
         }
         center(g, ui, rect, label, 12.0, if !enabled { MUTED } else if selected { RAIN } else { TEXT }, true);
         if enabled {
@@ -69,8 +70,7 @@ impl Panel {
         let fy = row + if compact { 16.0 } else { 23.0 };
         let fh = if compact { 25.0 } else { 33.0 };
         let field = (x, fy, w, fh);
-        fill(g, field, 5.0, [11, 18, 22, 255]);
-        outline(g, field, 5.0, if self.editing_url { RAIN } else { EDGE });
+        glass::field(g, field, 8.0, self.editing_url);
         let url = if self.video_url.is_empty() { "YouTube 또는 http(s) 주소 붙여넣기" } else { &self.video_url };
         let url = fit(g, ui, url, 12.0, false, w - 16.0);
         ui.draw(g, x + 8.0, fy + (fh - 12.0) * 0.5, &url, 12.0, if self.video_url.is_empty() || !enabled { MUTED } else { TEXT }, false);

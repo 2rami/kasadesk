@@ -76,6 +76,8 @@ struct Win {
     vertical_edges: VerticalEdges,
     input_feedback: InputFeedback,
     occluded: bool,
+    /// 포인터가 창 안에 있나 — 창 위 끝 도구막대에서 밖으로 나가면 말풍선·밝힘을 걷는다.
+    pointer_in: bool,
     room: Room,
     rgb: crate::rgb::Panel,
     rgb_machine: Option<String>,
@@ -354,7 +356,7 @@ impl Desk {
         };
         let mut win = Win {
             gpu, window, label, view: None, display: None, closed_since: None,
-            cursor: (0.0, 0.0), vertical_edges: VerticalEdges::default(), input_feedback: InputFeedback::default(), occluded: false,
+            cursor: (0.0, 0.0), vertical_edges: VerticalEdges::default(), input_feedback: InputFeedback::default(), occluded: false, pointer_in: false,
             room: Room::default(), rgb:Default::default(), rgb_machine:None, preview: Default::default(), preview_pending: Default::default(), ui: Ui::new(),
         };
         if win.label.is_none() {
@@ -462,9 +464,11 @@ impl Desk {
             w.gpu.rect(0.0, 0.0, ww, wh, BG);
             let fullscreen = w.fullscreen();
             if let Some(view) = w.view.as_mut() {
-                remote::paint(&mut w.gpu, &mut w.ui, view, TEXTURE, (0.0,0.0,ww,wh), Surface::Window(id), w.cursor, fullscreen, w.input_feedback.enabled);
+                let cursor = if w.pointer_in { w.cursor } else { (-1.0, -1.0) };
+                remote::paint(&mut w.gpu, &mut w.ui, view, TEXTURE, (0.0,0.0,ww,wh), Surface::Window(id), cursor, fullscreen, w.input_feedback.enabled);
             }
-            w.input_feedback.paint(&mut w.gpu, &mut w.ui, wh);
+            let back = w.view.as_ref().and_then(|v| v.layout).map(|l| crate::glass::Backdrop { key: TEXTURE, image: l.image, uv: l.uv });
+            w.input_feedback.paint(&mut w.gpu, &mut w.ui, wh, back);
             w.gpu.render(0.0, true, |_, _, _, _, _, _| {})
         };
         if let Err(e) = result {
@@ -822,8 +826,14 @@ impl Desk {
                 let scale = f64::from(w.gpu.scale.max(0.5));
                 let p = (position.x / scale, position.y / scale);
                 let previous_y = w.cursor.1;
+                let was = (f64::from(w.cursor.0), f64::from(w.cursor.1));
+                let before = w.view.as_ref().filter(|_| w.pointer_in).and_then(|v| remote::hot(v, was));
                 w.cursor = (p.0 as f32, p.1 as f32);
+                w.pointer_in = true;
                 if let Some(view) = w.view.as_mut() {
+                    if remote::hot(view, p) != before {
+                        w.window.request_redraw();
+                    }
                     let active = self.focused == Some(id) && !w.occluded && view.control
                         && view.key_menu.is_none() && !view.closed() && view.input_note().is_none();
                     if let Some(layout) = view.layout.filter(|_| active) {
@@ -845,14 +855,23 @@ impl Desk {
                     }
                 }
             }
-            WindowEvent::CursorLeft { .. } => w.vertical_edges.clear(),
+            WindowEvent::CursorLeft { .. } => {
+                w.vertical_edges.clear();
+                w.pointer_in = false;
+                if w.view.is_some() {
+                    w.window.request_redraw();
+                }
+            }
             _ => {}
         }
         self.mouse(id, event);
     }
 
     fn picker_probe(&mut self, action: PickerAction) {
-        let Some((&id, w)) = self.windows.iter().find(|(_, w)| w.label.is_none()) else { return };
+        // 고르기 창이 없으면 원격 창을 뜨고·키우고·가리키고·누르기만 한다 — 휠·끌기·키는 그 기기로 새어 나간다.
+        let remote = matches!(action, PickerAction::Snapshot(_) | PickerAction::Resize(..) | PickerAction::Hover(..) | PickerAction::Click(..));
+        let picker = self.windows.iter().find(|(_, w)| w.label.is_none());
+        let Some((&id, w)) = picker.or_else(|| self.windows.iter().next().filter(|_| remote)) else { return };
         let (x, y, click) = match action {
             PickerAction::Snapshot(path) => {
                 if let Some(w) = self.windows.get_mut(&id) {
@@ -1223,10 +1242,12 @@ fn enterable(net: &Net, machines: &[Machine], index: usize) -> bool {
 /// Windows 새 판 칩 — 로그인 칩 아래. 누르면 설치기를 맡기고 끝난다(설치 뒤 다시 뜬다).
 #[cfg(windows)]
 fn paint_update(g: &mut GridRenderer, ui: &mut Ui, width: f32, version: &str) -> (f32, f32, f32, f32) {
+    use crate::glass::{Chip, Icon, Lead, PROMINENT};
+    use crate::theme::CHARCOAL;
     let text = format!("새 판 {version} · 눌러서 설치");
-    let w = ui.measure(g, &text, 12.0, false) + 24.0;
-    let r = (width - 28.0 - w, 60.0, w, 28.0);
-    g.round_rect_fill(r.0, r.1, r.2, r.3, 6.0, [58, 128, 92, 255]);
-    ui.draw(g, r.0 + 12.0, r.1 + 7.0, &text, 12.0, [244, 238, 228, 255], false);
+    let chip = Chip { size: 12.0, body: PROMINENT, ink: CHARCOAL, ..Chip::room(Lead::Icon(Icon::Download, CHARCOAL), &text) };
+    let w = chip.width(g, ui);
+    let r = (width - 16.0 - w, 58.0, w, 32.0);
+    chip.draw(g, ui, None, r, false);
     r
 }

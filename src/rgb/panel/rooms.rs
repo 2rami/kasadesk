@@ -1,6 +1,6 @@
 use super::{
     center, fill, hex, hue, hue_position, outline, parse_color, rgba, Action, GridRenderer, Panel, Rect, Ui, AMBER,
-    EDGE, INK, MUTED, RAIN, SURFACE, TEXT,
+    EDGE, INK, MUTED, RAIN, TEXT,
 };
 use crate::rgb::hue::{Change, Edit, Hue, Room};
 use crate::text::fit;
@@ -151,9 +151,9 @@ impl Panel {
         selected: bool,
         action: RoomAction,
     ) {
-        fill(g, r, 5.0, if selected { [41, 74, 64, 255] } else { SURFACE });
+        fill(g, r, 8.0, if selected { crate::glass::LIT } else { crate::glass::FILL });
         if selected {
-            outline(g, r, 5.0, RAIN);
+            outline(g, r, 8.0, RAIN);
         }
         let label = fit(g, ui, label, 12.5, true, r.2 - 8.0);
         center(g, ui, r, &label, 12.5, if selected { RAIN } else { TEXT }, true);
@@ -176,7 +176,7 @@ impl Panel {
         let pos = slider.position(room);
         match slider {
             Slider::Brightness => {
-                fill(g, bar, 4.0, SURFACE);
+                fill(g, bar, 4.0, crate::glass::FIELD);
                 if pos > 0.0 {
                     fill(g, (bar.0, bar.1, bar.2 * pos, bar.3), 4.0, RAIN);
                 }

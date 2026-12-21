@@ -1,8 +1,9 @@
 use std::time::{Duration, Instant};
 
 use crate::{
+    glass,
     text::Ui,
-    theme::{CLOUD, INK, RAIN},
+    theme::{CLOUD, RAIN},
 };
 use kasa_gridview::GridRenderer;
 use winit::keyboard::KeyCode;
@@ -63,16 +64,16 @@ impl InputFeedback {
         let next = self.marker.map(|(_, end)| end).into_iter().chain(self.last.as_ref().map(|(_, end)| *end)).min();
         (changed, next)
     }
-    pub fn paint(&self, g: &mut GridRenderer, ui: &mut Ui, height: f32) {
+    pub fn paint(&self, g: &mut GridRenderer, ui: &mut Ui, height: f32, back: Option<glass::Backdrop>) {
         if let Some(((x, y), _)) = self.marker {
             g.round_rect_stroke(x - 10.0, y - 10.0, 20.0, 20.0, 10.0, 2.0, RAIN);
         }
         if let Some((label, _)) = &self.last {
-            let w = ui.measure(g, label, 13.0, true) + 38.0;
-            let y = (height - 48.0).max(0.0);
-            g.round_rect_fill(14.0, y, w, 32.0, 11.0, INK);
-            g.round_rect_fill(25.0, y + 13.0, 6.0, 6.0, 3.0, RAIN);
-            ui.draw(g, 39.0, y + 9.0, label, 13.0, CLOUD, true);
+            let w = ui.measure(g, label, 13.0, true) + 44.0;
+            let y = (height - 50.0).max(0.0);
+            glass::capsule(g, back, (14.0, y, w, 34.0), 17.0, glass::DENSE);
+            g.round_rect_fill(28.0, y + 14.0, 6.0, 6.0, 3.0, RAIN);
+            ui.draw(g, 42.0, y + 10.0, label, 13.0, CLOUD, true);
         }
     }
 }

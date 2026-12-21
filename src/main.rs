@@ -9,6 +9,7 @@
 mod account;
 mod awake;
 mod desk;
+mod glass;
 mod ipc;
 mod login;
 mod net;

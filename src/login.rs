@@ -8,10 +8,8 @@ use winit::keyboard::{Key, NamedKey};
 use crate::account::{Credential, Profile, Ticket};
 use crate::text::{fit, Ui};
 
-use crate::theme::{CHARCOAL as TEXT, PAPER as CARD, RULE as EDGE, SECONDARY as MUTE, TEAL as ACCENT};
-const FIELD: [u8; 4] = [255, 255, 253, 255];
-const CHIP: [u8; 4] = [231, 237, 229, 255];
-const WARN: [u8; 4] = [145, 59, 41, 255];
+use crate::glass::{self, Chip, Icon, Lead, RULE as EDGE, WARN};
+use crate::theme::{CHARCOAL, CLOUD as TEXT, MIST as MUTE, RAIN as ACCENT};
 const PAD: f32 = 28.0;
 const ROW: f32 = 36.0;
 const CARD_W: f32 = 400.0;
@@ -114,14 +112,10 @@ impl Login {
         }
         let name = cred.map_or("로그인", |c| if c.display.is_empty() { "내 계정" } else { c.display.as_str() });
         let label = fit(g, ui, name, 13.0, true, (width * 0.3 - 42.0).clamp(48.0, 148.0));
-        let w = ui.measure(g, &label, 13.0, true) + 45.0;
+        let chip = Chip::room(Lead::Icon(Icon::Account, if cred.is_some() { ACCENT } else { TEXT }), &label);
+        let w = chip.width(g, ui);
         let r = (width - 16.0 - w, 16.0, w, 34.0);
-        g.round_rect_fill(r.0, r.1 + 1.5, w, r.3, 17.0, [16, 26, 28, 65]);
-        g.round_rect_fill(r.0, r.1, w, r.3, 17.0, CARD);
-        g.round_rect_fill(r.0 + 6.0, r.1 + 5.0, 24.0, 24.0, 12.0, CHIP);
-        g.round_rect_fill(r.0 + 15.0, r.1 + 9.0, 6.0, 6.0, 3.0, ACCENT);
-        g.round_rect_fill(r.0 + 12.0, r.1 + 16.0, 12.0, 6.0, 3.0, ACCENT);
-        ui.draw(g, r.0 + 34.0, r.1 + 10.0, &label, 13.0, TEXT, true);
+        chip.draw(g, ui, None, r, self.is_open());
         self.hits.push((r, Hit::Chip));
     }
 
@@ -131,12 +125,11 @@ impl Login {
         let rect = (x, y, w, 218.0);
         self.hits.retain(|(_, hit)| *hit == Hit::Chip);
         self.hits.push((rect, Hit::Body));
-        g.round_rect_fill(x, y + 4.0, w, rect.3, 14.0, [16, 24, 24, 55]);
-        g.round_rect_fill(x, y, w, rect.3, 14.0, CARD);
+        glass::capsule(g, None, rect, 20.0, glass::PANEL);
         let l = x + 19.0;
         ui.draw(g, l, y + 16.0, "내 계정", 13.0, MUTE, true);
-        let close = (x + w - 42.0, y + 7.0, 34.0, 32.0);
-        ui.draw(g, close.0 + 11.0, close.1 + 8.0, "×", 17.0, MUTE, false);
+        let close = (x + w - 42.0, y + 8.0, 32.0, 32.0);
+        glass::close(g, close, false);
         self.hits.push((close, Hit::Close));
         let profile = self.profile.as_ref();
         let name = profile.and_then(|v| v.display.as_deref()).unwrap_or(&c.display);
@@ -160,9 +153,10 @@ impl Login {
         g.rect(l, y + 168.0, w - 38.0, 1.0, EDGE);
         let row = (x + 8.0, y + 175.0, w - 16.0, 35.0);
         if self.focus_logout {
-            g.round_rect_stroke(row.0, row.1, row.2, row.3, 7.0, 1.5, ACCENT);
+            g.round_rect_stroke(row.0, row.1, row.2, row.3, row.3 / 2.0, 1.5, ACCENT);
         }
-        ui.draw(g, l, y + 186.0, "이 기기에서 로그아웃", 13.0, WARN, false);
+        glass::icon(g, Icon::LogOut, (l + 7.0, row.1 + row.3 / 2.0), 15.0, WARN);
+        ui.draw(g, l + 22.0, y + 186.0, "이 기기에서 로그아웃", 13.0, WARN, false);
         self.hits.push((row, Hit::Logout));
     }
 
@@ -200,8 +194,7 @@ impl Login {
         let options_h = if options { row + gap + 22.0 } else { 0.0 };
         let card_h = header_h + options_h + 3.0 * row + 2.0 * gap + if self.error.is_some() { 30.0 } else { 14.0 };
         let (cx, cy) = (((w - card_w) / 2.0).max(8.0), ((h - card_h) / 2.0).max(8.0));
-        g.round_rect_fill(cx, cy, card_w, card_h, 12.0, CARD);
-        g.round_rect_stroke(cx, cy, card_w, card_h, 12.0, 1.0, EDGE);
+        glass::capsule(g, None, (cx, cy, card_w, card_h), 22.0, glass::PANEL);
 
         let (title, lead) = match &choose {
             Some(t) => (
@@ -220,8 +213,8 @@ impl Login {
             let lead = fit(g, ui, &lead, 12.0, false, inner);
             ui.draw(g, cx + PAD, title_y + 25.0, &lead, 12.0, MUTE, false);
         }
-        let close = (cx + card_w - 42.0, cy + 6.0, 34.0, 34.0);
-        ui.draw(g, close.0 + 11.0, close.1 + 9.0, "×", 17.0, MUTE, false);
+        let close = (cx + card_w - 44.0, cy + 10.0, 32.0, 32.0);
+        glass::close(g, close, false);
         self.hits.push((close, Hit::Close));
         let mut y = cy + header_h;
         if options {
@@ -236,7 +229,7 @@ impl Login {
             let bw = (inner - gap * (buttons.len() - 1) as f32) / buttons.len() as f32;
             for (i, (label, hit)) in buttons.into_iter().enumerate() {
                 let r = (cx + PAD + i as f32 * (bw + gap), y, bw, row);
-                g.round_rect_fill(r.0, r.1, r.2, r.3, 8.0, CHIP);
+                glass::button(g, r, glass::FILL);
                 let tw = ui.measure(g, &label, 13.0, true);
                 ui.draw(g, r.0 + (bw - tw) * 0.5, r.1 + (row - 13.0) * 0.5, &label, 13.0, TEXT, true);
                 self.hits.push((r, hit));
@@ -256,8 +249,7 @@ impl Login {
         let masked = "•".repeat(self.pw.chars().count());
         for (i, (hint, value)) in [("아이디", self.id.clone()), ("비밀번호", masked)].into_iter().enumerate() {
             let r = (cx + PAD, y, inner, row);
-            g.round_rect_fill(r.0, r.1, r.2, r.3, 8.0, FIELD);
-            g.round_rect_stroke(r.0, r.1, r.2, r.3, 8.0, 1.0, if self.field == i { ACCENT } else { EDGE });
+            glass::field(g, r, 10.0, self.field == i);
             let value = fit(g, ui, &value, 13.0, false, inner - 28.0);
             if value.is_empty() {
                 ui.draw(g, r.0 + 12.0, r.1 + 10.0, hint, 13.0, MUTE, false);
@@ -272,18 +264,11 @@ impl Login {
             y += row + gap;
         }
         let r = (cx + PAD, y, inner, row);
-        g.round_rect_fill(r.0, r.1, r.2, r.3, 8.0, if self.busy.is_some() || choose.is_some() { CHIP } else { ACCENT });
+        let secondary = self.busy.is_some() || choose.is_some();
+        glass::button(g, r, if secondary { glass::FILL } else { glass::PROMINENT });
         let label = self.busy.unwrap_or(if choose.is_some() { "이 계정에 잇기" } else { "로그인" });
-        let tw = ui.measure(g, label, 13.0, false);
-        ui.draw(
-            g,
-            r.0 + (r.2 - tw) / 2.0,
-            r.1 + 10.0,
-            label,
-            13.0,
-            if self.busy.is_some() || choose.is_some() { TEXT } else { CARD },
-            false,
-        );
+        let tw = ui.measure(g, label, 13.0, true);
+        ui.draw(g, r.0 + (r.2 - tw) / 2.0, r.1 + (row - 13.0) * 0.5, label, 13.0, if secondary { TEXT } else { CHARCOAL }, true);
         self.hits.push((r, Hit::Submit));
         if let Some(e) = &self.error {
             ui.draw(g, cx + PAD, y + row + 8.0, e, 11.0, WARN, false);
