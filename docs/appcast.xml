@@ -4,12 +4,12 @@
     <title>KasaDesk</title>
     <link>https://2rami.github.io/kasadesk/appcast.xml</link>
     <item>
-      <title>0.1.18</title>
-      <pubDate>Tue, 08 Dec 2026 18:35:02 GMT</pubDate>
-      <sparkle:version>0.1.18</sparkle:version>
-      <sparkle:shortVersionString>0.1.18</sparkle:shortVersionString>
+      <title>0.1.19</title>
+      <pubDate>Mon, 21 Dec 2026 11:30:47 GMT</pubDate>
+      <sparkle:version>0.1.19</sparkle:version>
+      <sparkle:shortVersionString>0.1.19</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/2rami/kasadesk/releases/download/v0.1.18/KasaDesk-0.1.18-macos-arm64.dmg" sparkle:edSignature="KlKMpBYwJnuSukaYbdF0tH2Igi6Cns1sBjwswsEnmVa4IKo7fiBaDWZgsg+hY6/8nf9tjS5dibqedneqcRy0Aw==" length="22314495" type="application/octet-stream"/>
+      <enclosure url="https://github.com/2rami/kasadesk/releases/download/v0.1.19/KasaDesk-0.1.19-macos-arm64.dmg" sparkle:edSignature="/K0wnpi2bEjOAGVOENDlqcDr5Sr2Hco2W+R0Yxxw7ronaj6yT/HZbXpGoqhIzo0yvWpvehWFBDxKryLge6bsDw==" length="22329392" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
