@@ -1,11 +1,11 @@
-# KasaDesk MSI 굽기 — dist\KasaDesk-<판>-windows-x86_64.msi 와 .sha256. WiX 3.14 바이너리를 받아 쓴다(설치 불필요).
+# KasaDesk MSI 굽기 — dist\KasaDesk-<버전>-windows-x86_64.msi 와 .sha256. WiX 3.14 바이너리를 받아 쓴다(설치 불필요).
 param([string]$ExpectedVersion = "")
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $root
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
-if ($ExpectedVersion -and ($ExpectedVersion.TrimStart('v') -ne $version)) { throw "태그 $ExpectedVersion 와 Cargo.toml 판 $version 이 다르다" }
+if ($ExpectedVersion -and ($ExpectedVersion.TrimStart('v') -ne $version)) { throw "태그 $ExpectedVersion 와 Cargo.toml 버전 $version 이 다르다" }
 
 cargo build --locked --release
 if ($LASTEXITCODE -ne 0) { throw "cargo build 실패" }

@@ -3,13 +3,13 @@
 
   python3 scripts/release.py [커밋]      # 기본은 origin/main 끝
 
-1. 판 번호를 정한다(마지막 태그의 다음 조각, 처음이면 Cargo.toml 판) — 다르면 판 커밋을 main 에 올린다.
+1. 버전 번호를 정한다(마지막 태그의 다음 조각, 처음이면 Cargo.toml 버전) — 다르면 버전 커밋을 main 에 올린다.
 2. 맥: Developer ID·hardened runtime 으로 굽고 dmg 를 만들어 공증·staple 한다.
 3. 태그와 GitHub 릴리스(dmg)를 만들고, Windows 굽기(.github/workflows/release.yml)를 그 태그로 불러 MSI 를 붙이게 한다.
-4. dmg·MSI 에 이 앱 전용 EdDSA 키로 서명해 docs/appcast.xml·appcast-win.xml 을 main 에 올리고, Pages 가 새 판을 내줄 때까지 기다린다.
+4. dmg·MSI 에 이 앱 전용 EdDSA 키로 서명해 docs/appcast.xml·appcast-win.xml 을 main 에 올리고, Pages 가 새 버전을 내줄 때까지 기다린다.
 
 Windows MSI 는 저장소 변수 WINDOWS_RUNNER(집 PC 자체 러너 kasa-home)가 굽는다. 한 번에 한 기계에서만 돌린다 — 두 곳에서
-동시에 돌리면 판 커밋이 엇갈린다.
+동시에 돌리면 버전 커밋이 엇갈린다.
 
 비밀값은 릴리스 기계에만 있다 — EdDSA 개인키(~/.config/kasadesk-release/, 개발 맥·맥미니·집 PC 에 같은 키), Developer ID 가 든
 열쇠고리, 공증 프로필(AC_NOTARY). 저장소·로그에는 남기지 않는다.
@@ -92,7 +92,7 @@ def set_version(repo, version):
     text = lock.read_text()
     text, n = re.subn(r'(\[\[package\]\]\nname = "kasadesk"\nversion = )"[^"]+"', rf'\1"{version}"', text)
     if n != 1:
-        raise Stop("Cargo.lock 에서 kasadesk 판을 못 찾았다")
+        raise Stop("Cargo.lock 에서 kasadesk 버전을 못 찾았다")
     lock.write_text(text)
 
 
@@ -302,7 +302,7 @@ def main():
     git("tag", tag, commit, cwd=repo)
     git("push", "-q", "origin", tag, cwd=repo)
     span = f"v{previous}..{commit}" if previous else commit
-    notes = git("log", "--format=- %s", "--no-merges", span, cwd=repo) or "- 첫 판"
+    notes = git("log", "--format=- %s", "--no-merges", span, cwd=repo) or "- 첫 버전"
     run(GH, "release", "create", tag, dmg, "-R", REPO, "--title", f"KasaDesk {version}", "--notes", notes, "--verify-tag", quiet=True)
     msi = windows_msi(repo, tag, out)
     log(f"Windows {msi.name}")

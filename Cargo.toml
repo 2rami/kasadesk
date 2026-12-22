@@ -57,6 +57,6 @@ ref_option = "warn"
 ptr_arg = "warn"
 borrowed_box = "warn"
 
-# 카사텀 크레이트는 이 워크스페이스에 들이지 않는다 — 그쪽 루트(`kasaterm/Cargo.toml`)에서 판·기능을 물려받는다.
+# 카사텀 크레이트는 이 워크스페이스에 들이지 않는다 — 그쪽 루트(`kasaterm/Cargo.toml`)에서 버전·기능을 물려받는다.
 [workspace]
 exclude = ["kasaterm"]

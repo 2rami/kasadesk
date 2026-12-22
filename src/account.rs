@@ -503,7 +503,7 @@ async fn get_json(client: &reqwest::Client, c: &Credential, path: &str) -> Optio
     res.json().await.ok()
 }
 
-/// 그 기기에 이 보기 앱 id 를 등록한다. 수명(초)을 돌려준다. 그 기기가 옛 판이면(404) None.
+/// 그 기기에 이 보기 앱 id 를 등록한다. 수명(초)을 돌려준다. 그 기기가 이전 버전이면(404) None.
 pub async fn register(client: &reqwest::Client, c: &Credential, machine: &str, view_id: &str) -> Option<u64> {
     let res = client
         .post(format!("{}/relay/account/m/~{machine}/kasanet/view", c.origin))

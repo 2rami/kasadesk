@@ -22,7 +22,7 @@ const BIND_ENV: &str = "KASATERM_KASANET_BIND";
 struct Paths {
     service: Option<Link>,
     app: Option<Link>,
-    /// 그 기기 앱이 화면 스트림을 받는 판이다(`kasanet.screen`).
+    /// 그 기기 앱이 화면 스트림을 받는 버전이다(`kasanet.screen`).
     screen: bool,
 }
 
@@ -156,7 +156,7 @@ fn waiting_text(p: &Paths) -> String {
 
 fn short_wait(p: &Paths) -> &'static str {
     if p.service.is_none() && !p.screen {
-        "화면을 못 보내는 판"
+        "화면을 못 보내는 버전"
     } else if refused(p) {
         "이 보기 앱을 모름"
     } else {

@@ -37,7 +37,7 @@ const ROSTER_EVERY: Duration = Duration::from_secs(5);
 const GATEWAY_EVERY: Duration = Duration::from_secs(30);
 /// 이 보기 앱 등록을 되풀이하는 간격 — 데스크톱의 등록 수명(15분)의 3분의 1.
 const REGISTER_EVERY: Duration = Duration::from_secs(5 * 60);
-/// 등록이 안 됐을 때(옛 판·길 끊김) 다시 해 보는 간격.
+/// 등록이 안 됐을 때(이전 버전·길 끊김) 다시 해 보는 간격.
 const REGISTER_RETRY: Duration = Duration::from_secs(60);
 /// 기록이 이보다 크면 띄울 때 비운다.
 const LOG_MAX: u64 = 2 << 20;
@@ -185,7 +185,7 @@ fn main() -> anyhow::Result<()> {
     }
     let mut desk = desk::Desk::new(proxy, net, open, session, state);
     event_loop.run_app(&mut desk)?;
-    // 받아 둔 새 판이 있으면 끄는 길에 깐다(칩으로 이미 맡겼으면 아무것도 안 한다).
+    // 받아 둔 새 버전이 있으면 끄는 길에 깐다(칩으로 이미 맡겼으면 아무것도 안 한다).
     #[cfg(windows)]
     update::install_now(false);
     Ok(())

@@ -12,7 +12,7 @@ SPARKLE_VER="2.9.3"
 FEED="https://2rami.github.io/kasadesk/appcast.xml"
 ED_KEY="$(sed -n 's/^pub const ED_PUBLIC_KEY: &str = "\(.*\)";$/\1/p' src/update.rs)"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
-[[ -n "$ED_KEY" && -n "$VERSION" ]] || { echo "error: 판 번호나 피드 공개키를 못 읽었다" >&2; exit 1; }
+[[ -n "$ED_KEY" && -n "$VERSION" ]] || { echo "error: 버전 번호나 피드 공개키를 못 읽었다" >&2; exit 1; }
 
 git -C kasaterm lfs pull --include="crates/kasa-gridview/assets/fonts/*" >/dev/null 2>&1 || true
 head -c 7 kasaterm/crates/kasa-gridview/assets/fonts/D2Coding-Regular.ttf | grep -q "^version" && {

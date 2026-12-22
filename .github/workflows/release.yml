@@ -1,5 +1,5 @@
-# Windows 굽기. main 에 올라올 때는 시험·MSI 굽기만(산출물로), 릴리스 기계가 `tag` 를 주고 부르면 그 판 MSI 를 릴리스에 붙인다.
-# 맥 판·피드 서명·피드 게시는 릴리스 기계(scripts/release.py)가 한다 — 이 저장소에는 비밀값이 없다.
+# Windows 굽기. main 에 올라올 때는 시험·MSI 굽기만(산출물로), 릴리스 기계가 `tag` 를 주고 부르면 그 버전 MSI 를 릴리스에 붙인다.
+# 맥 버전·피드 서명·피드 게시는 릴리스 기계(scripts/release.py)가 한다 — 이 저장소에는 비밀값이 없다.
 name: windows
 
 on:

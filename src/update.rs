@@ -1,6 +1,6 @@
 //! 자동 업데이트 — 카사텀과 같은 길. 맥은 번들 안 Sparkle 이 `Info.plist` 의 피드(`SUFeedURL`)를 보고 받아 두었다가 끌 때
-//! 갈아 끼운다. 앱 메뉴 「업데이트 확인…」은 끌 때까지 기다리지 않고 지금 묻는다. Windows 는 이 파일이 피드(`appcast-win.xml`)를 한 시간마다 보고, 새 판 MSI 를 받아 EdDSA 서명을 확인한 뒤
-//! 고르기 화면에 「새 판」 칩을 띄운다 — 누르거나 앱을 끄면 설치한다.
+//! 갈아 끼운다. 앱 메뉴 「업데이트 확인…」은 끌 때까지 기다리지 않고 지금 묻는다. Windows 는 이 파일이 피드(`appcast-win.xml`)를 한 시간마다 보고, 새 버전 MSI 를 받아 EdDSA 서명을 확인한 뒤
+//! 고르기 화면에 「새 버전」 칩을 띄운다 — 누르거나 앱을 끄면 설치한다.
 //! 격리 실행(`KASATERM_VIEW_STATE`·`KASATERM_VIEW_KEY`)과 설치본이 아닌 실행(cargo 산출물)은 업데이트하지 않는다.
 
 /// 피드 서명 공개키(Sparkle EdDSA, 맥 번들의 `SUPublicEDKey` 와 같다). 개인키는 릴리스 기계에만 있다 — `scripts/release.py`.
@@ -49,7 +49,7 @@ pub fn start() {
 }
 
 /// 앱 메뉴의 「KasaDesk에 관하여」 바로 아래에 「업데이트 확인…」을 단다. 컨트롤러의 `checkForUpdates:` 로 곧장 이어서
-/// 받아 둔 판이 있으면 지금 설치·재시작을 묻고, 없으면 피드를 보고 「최신」까지 Sparkle 이 안내한다.
+/// 받아 둔 버전이 있으면 지금 설치·재시작을 묻고, 없으면 피드를 보고 「최신」까지 Sparkle 이 안내한다.
 #[cfg(target_os = "macos")]
 fn add_check_item(controller: *mut objc2::runtime::AnyObject) {
     use objc2::runtime::{AnyClass, AnyObject};
@@ -87,7 +87,7 @@ fn add_check_item(controller: *mut objc2::runtime::AnyObject) {
     }
 }
 
-/// 피드의 맨 앞 항목 — 판 번호·내려받을 주소·EdDSA 서명·길이.
+/// 피드의 맨 앞 항목 — 버전 번호·내려받을 주소·EdDSA 서명·길이.
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq)]
 pub struct Item {
@@ -124,7 +124,7 @@ pub fn parse_item(xml: &str) -> Option<Item> {
     })
 }
 
-/// 점으로 가른 숫자끼리 비교한다. 숫자가 아닌 조각이 있으면 새 판으로 보지 않는다.
+/// 점으로 가른 숫자끼리 비교한다. 숫자가 아닌 조각이 있으면 새 버전으로 보지 않는다.
 #[cfg(any(windows, test))]
 pub fn newer(candidate: &str, current: &str) -> bool {
     let parse = |s: &str| -> Option<Vec<u64>> { s.split('.').map(|p| p.parse().ok()).collect() };
@@ -153,7 +153,7 @@ mod windows {
     const FIRST_CHECK: Duration = Duration::from_secs(15);
     const EVERY: Duration = Duration::from_secs(3600);
 
-    /// 받아서 서명까지 확인한 새 판.
+    /// 받아서 서명까지 확인한 새 버전.
     #[derive(Clone, Debug)]
     pub struct Ready {
         pub version: String,
@@ -162,7 +162,7 @@ mod windows {
 
     static READY: Mutex<Option<Ready>> = Mutex::new(None);
 
-    /// 설치본(Program Files\KasaDesk)에서 돌 때만 피드를 본다. 받은 새 판은 `notify` 로 알린다.
+    /// 설치본(Program Files\KasaDesk)에서 돌 때만 피드를 본다. 받은 새 버전은 `notify` 로 알린다.
     pub fn start(handle: tokio::runtime::Handle, state: PathBuf, notify: impl Fn(String) + Send + 'static) {
         let installed = std::env::current_exe().ok().is_some_and(|exe| {
             exe.parent().and_then(Path::file_name).is_some_and(|dir| dir.eq_ignore_ascii_case("KasaDesk"))
@@ -206,11 +206,11 @@ mod windows {
             }
             std::fs::write(&msi, &bytes).map_err(|e| e.to_string())?;
         }
-        eprintln!("[kasadesk] 새 판 {} 준비 — {}", item.version, msi.display());
+        eprintln!("[kasadesk] 새 버전 {} 준비 — {}", item.version, msi.display());
         Ok(Some(Ready { version: item.version, msi }))
     }
 
-    /// 받아 둔 새 판을 설치한다 — 설치기가 이 실행 파일을 갈아 끼울 수 있게 부른 쪽은 바로 끝나야 한다. `relaunch` 면 다 깐 뒤 다시 띄운다.
+    /// 받아 둔 새 버전을 설치한다 — 설치기가 이 실행 파일을 갈아 끼울 수 있게 부른 쪽은 바로 끝나야 한다. `relaunch` 면 다 깐 뒤 다시 띄운다.
     pub fn install_now(relaunch: bool) -> bool {
         use std::os::windows::process::CommandExt as _;
         const DETACHED_PROCESS: u32 = 0x0000_0008;

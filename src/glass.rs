@@ -150,7 +150,7 @@ pub enum Lead {
     Nothing,
 }
 
-/// 한 줄 글 칩 — 방 위 상태·단추, 로그인 칩, 새 판 칩이 같은 꼴을 쓴다.
+/// 한 줄 글 칩 — 방 위 상태·단추, 로그인 칩, 새 버전 칩이 같은 꼴을 쓴다.
 pub struct Chip<'a> {
     pub lead: Lead,
     pub text: &'a str,

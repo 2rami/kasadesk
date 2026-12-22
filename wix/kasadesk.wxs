@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<!-- KasaDesk 설치기(WiX 3). 판마다 새 Product Id 와 MajorUpgrade 로 앞 판을 갈아 끼운다 — UpgradeCode 는 바꾸지 않는다. -->
+<!-- KasaDesk 설치기(WiX 3). 버전마다 새 Product Id 와 MajorUpgrade 로 이전 버전을 갈아 끼운다 — UpgradeCode 는 바꾸지 않는다. -->
 <Wix xmlns='http://schemas.microsoft.com/wix/2006/wi'
      xmlns:fire='http://schemas.microsoft.com/wix/FirewallExtension'>
     <Product Id='*' Name='KasaDesk' UpgradeCode='3F29BD6A-5A41-4FBC-BBA1-D6813EAFF6C4'

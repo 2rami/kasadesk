@@ -57,7 +57,7 @@ pub enum Ev {
     /// 맥 Caps Lock — winit 이 키로 안 넘겨 AppKit 감시가 보낸다.
     #[cfg(target_os = "macos")]
     CapsLock,
-    /// 새 판을 받아 서명까지 확인했다(Windows — 맥은 Sparkle 이 스스로 알린다).
+    /// 새 버전을 받아 서명까지 확인했다(Windows — 맥은 Sparkle 이 스스로 알린다).
     #[cfg(windows)]
     UpdateReady(String),
 }
@@ -148,10 +148,10 @@ pub struct Desk {
     power_states: HashMap<String, (Instant, PowerState)>,
     rgb_config: Option<Arc<crate::rgb::Config>>,
     awake: crate::awake::Awake,
-    /// 받아 둔 새 판과 그 칩 자리(그린 뒤에 생긴다).
+    /// 받아 둔 새 버전과 그 칩 자리(그린 뒤에 생긴다).
     #[cfg(windows)]
     update: Option<(String, Option<(f32, f32, f32, f32)>)>,
-    /// 새 판 설치를 맡겼다 — 설치기가 실행 파일을 갈아 끼우게 다음 바퀴에 끝낸다.
+    /// 새 버전 설치를 맡겼다 — 설치기가 실행 파일을 갈아 끼우게 다음 바퀴에 끝낸다.
     #[cfg(windows)]
     quit_for_update: bool,
 }
@@ -1239,12 +1239,12 @@ fn enterable(net: &Net, machines: &[Machine], index: usize) -> bool {
     machines.get(index).is_some_and(|m| !net.is_here(m))
 }
 
-/// Windows 새 판 칩 — 로그인 칩 아래. 누르면 설치기를 맡기고 끝난다(설치 뒤 다시 뜬다).
+/// Windows 새 버전 칩 — 로그인 칩 아래. 누르면 설치기를 맡기고 끝난다(설치 뒤 다시 뜬다).
 #[cfg(windows)]
 fn paint_update(g: &mut GridRenderer, ui: &mut Ui, width: f32, version: &str) -> (f32, f32, f32, f32) {
     use crate::glass::{Chip, Icon, Lead, PROMINENT};
     use crate::theme::CHARCOAL;
-    let text = format!("새 판 {version} · 눌러서 설치");
+    let text = format!("새 버전 {version} · 눌러서 설치");
     let chip = Chip { size: 12.0, body: PROMINENT, ink: CHARCOAL, ..Chip::room(Lead::Icon(Icon::Download, CHARCOAL), &text) };
     let w = chip.width(g, ui);
     let r = (width - 16.0 - w, 58.0, w, 32.0);
