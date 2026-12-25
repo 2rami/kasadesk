@@ -87,12 +87,11 @@ python3 scripts/prepare-models.py
 
 ## 소스에서 빌드
 
-`kasa-castview`, `kasa-net`, `kasa-gridview` 같은 공용 크레이트는 카사텀 서브모듈의 고정 커밋에서 받는다. 카사텀 글꼴은 Git LFS에 있어서 따로 받아야 한다.
+`kasa-castview`, `kasa-net`, `kasa-gridview` 같은 공용 크레이트는 카사텀 서브모듈의 고정 커밋에서 받는다.
 
 ```sh
 git clone --recurse-submodules https://github.com/2rami/kasadesk
 cd kasadesk
-git -C kasaterm lfs pull --include="crates/kasa-gridview/assets/fonts/*"
 cargo run                          # 개발 실행
 ./scripts/bundle-mac.sh            # dist/KasaDesk.app, 서명 인증서가 없으면 ad-hoc 서명
 pwsh scripts/windows/package.ps1   # dist/KasaDesk-<버전>-windows-x86_64.msi

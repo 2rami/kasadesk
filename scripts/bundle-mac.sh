@@ -14,10 +14,6 @@ ED_KEY="$(sed -n 's/^pub const ED_PUBLIC_KEY: &str = "\(.*\)";$/\1/p' src/update
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
 [[ -n "$ED_KEY" && -n "$VERSION" ]] || { echo "error: 버전 번호나 피드 공개키를 못 읽었다" >&2; exit 1; }
 
-git -C kasaterm lfs pull --include="crates/kasa-gridview/assets/fonts/*" >/dev/null 2>&1 || true
-head -c 7 kasaterm/crates/kasa-gridview/assets/fonts/D2Coding-Regular.ttf | grep -q "^version" && {
-  echo "error: 카사텀 서브모듈 글꼴이 LFS 포인터다 — git -C kasaterm lfs pull" >&2; exit 1; }
-
 cargo build --locked --release
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/kasadesk"
 

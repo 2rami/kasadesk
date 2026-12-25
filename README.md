@@ -89,12 +89,11 @@ Without a matching model, a computer still appears as a MacBook Pro, a Mac mini 
 
 ## Build from source
 
-Shared crates such as `kasa-castview`, `kasa-net` and `kasa-gridview` come from the KasaTerm submodule at a pinned commit. KasaTerm keeps its fonts in Git LFS, so pull them separately.
+Shared crates such as `kasa-castview`, `kasa-net` and `kasa-gridview` come from the KasaTerm submodule at a pinned commit.
 
 ```sh
 git clone --recurse-submodules https://github.com/2rami/kasadesk
 cd kasadesk
-git -C kasaterm lfs pull --include="crates/kasa-gridview/assets/fonts/*"
 cargo run                          # development build
 ./scripts/bundle-mac.sh            # dist/KasaDesk.app, ad-hoc signed without a signing identity
 pwsh scripts/windows/package.ps1   # dist/KasaDesk-<version>-windows-x86_64.msi

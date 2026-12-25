@@ -157,7 +157,7 @@ def checkout(commit):
     repo = WORK / "repo"
     if not (repo / ".git").exists():
         WORK.mkdir(parents=True, exist_ok=True)
-        run("git", "clone", "-q", REMOTE, repo, env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
+        run("git", "clone", "-q", REMOTE, repo)
     git("fetch", "-q", "--tags", "origin", cwd=repo)
     head = git("rev-parse", "origin/main", cwd=repo)
     commit = git("rev-parse", commit or head, cwd=repo)
@@ -165,9 +165,7 @@ def checkout(commit):
         raise Stop(f"{commit[:8]} 이 main 끝({head[:8]})이 아니다 — 릴리스는 main 끝에서만 낸다")
     git("checkout", "-q", "-f", "-B", "main", head, cwd=repo)
     git("clean", "-q", "-fdx", "-e", "/target", "-e", "/vendor", cwd=repo)
-    env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"}
-    run("git", "submodule", "update", "-q", "--init", "--depth", "1", cwd=repo, env=env)
-    run("git", "-C", "kasaterm", "lfs", "pull", "--include=crates/kasa-gridview/assets/fonts/*", cwd=repo, quiet=True)
+    run("git", "submodule", "update", "-q", "--init", "--depth", "1", cwd=repo)
     return repo, head
 
 

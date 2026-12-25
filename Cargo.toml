@@ -6,7 +6,7 @@ version = "0.1.22"
 license = "MIT"
 repository = "https://github.com/2rami/kasadesk"
 
-# 공용 크레이트는 카사텀 서브모듈(`kasaterm/`)의 고정 커밋에서 받는다 — 카사텀 폰트가 LFS 라 cargo git 의존은 빈 포인터를 굽는다.
+# 공용 크레이트는 카사텀 서브모듈(`kasaterm/`)의 고정 커밋에서 받는다.
 [dependencies]
 anyhow = "1"
 arboard = "3"

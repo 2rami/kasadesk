@@ -18,8 +18,6 @@ permissions:
   contents: write
 
 env:
-  # 카사텀 서브모듈의 LFS 를 통째로 받지 않는다 — 이 앱이 쓰는 글꼴만 따로 받는다.
-  GIT_LFS_SKIP_SMUDGE: "1"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -31,7 +29,6 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.sha }}
           submodules: true
-          lfs: false
           # 자체 러너는 target 을 이어 쓴다.
           clean: ${{ vars.WINDOWS_RUNNER == '' }}
 
@@ -39,9 +36,6 @@ jobs:
         if: vars.WINDOWS_RUNNER != ''
         shell: pwsh
         run: Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue
-
-      - name: Fonts from the kasaterm submodule
-        run: git -C kasaterm lfs pull --include="crates/kasa-gridview/assets/fonts/*"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
