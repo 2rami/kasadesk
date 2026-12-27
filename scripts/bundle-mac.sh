@@ -9,6 +9,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 SPARKLE_VER="2.9.3"
+SPARKLE_SHA256="74a07da821f92b79310009954c0e15f350173374a3abe39095b4fc5096916be6"
 FEED="https://2rami.github.io/kasadesk/appcast.xml"
 ED_KEY="$(sed -n 's/^pub const ED_PUBLIC_KEY: &str = "\(.*\)";$/\1/p' src/update.rs)"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
@@ -18,12 +19,14 @@ cargo build --locked --release
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/kasadesk"
 
 FW_SRC="vendor/Sparkle/Sparkle.framework"
-if [[ ! -d "$FW_SRC" ]]; then
-  mkdir -p vendor/Sparkle
-  curl -sSLf -o "vendor/Sparkle-$SPARKLE_VER.tar.xz" \
-    "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VER/Sparkle-$SPARKLE_VER.tar.xz"
-  tar -xJf "vendor/Sparkle-$SPARKLE_VER.tar.xz" -C vendor/Sparkle/
-fi
+SPARKLE_TAR="vendor/Sparkle-$SPARKLE_VER.tar.xz"
+mkdir -p vendor
+[[ -f "$SPARKLE_TAR" ]] || curl -sSLf -o "$SPARKLE_TAR" \
+  "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VER/Sparkle-$SPARKLE_VER.tar.xz"
+echo "$SPARKLE_SHA256  $SPARKLE_TAR" | shasum -a 256 -c - >/dev/null || { echo "error: Sparkle 의 sha256 이 다르다" >&2; exit 1; }
+rm -rf vendor/Sparkle
+mkdir vendor/Sparkle
+tar -xJf "$SPARKLE_TAR" -C vendor/Sparkle/
 
 APP="dist/KasaDesk.app"
 rm -rf "${APP:?}"

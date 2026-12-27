@@ -15,7 +15,7 @@ on:
         default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,8 +25,9 @@ jobs:
     # 저장소 변수 WINDOWS_RUNNER(kasa-home — 집 PC 자체 러너)가 있으면 그 러너, 없으면 GitHub 러너. 집 PC 가 꺼져 있으면 변수를 지운다.
     runs-on: ${{ vars.WINDOWS_RUNNER || 'windows-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           ref: ${{ inputs.tag || github.sha }}
           submodules: true
           # 자체 러너는 target 을 이어 쓴다.
@@ -37,11 +38,12 @@ jobs:
         shell: pwsh
         run: Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: vars.WINDOWS_RUNNER == ''
 
       - name: Clippy
@@ -54,25 +56,35 @@ jobs:
         shell: pwsh
         run: ./scripts/windows/package.ps1 -ExpectedVersion "${{ inputs.tag }}"
 
-      - name: Attach to release
-        if: inputs.tag != ''
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $msi = Get-ChildItem dist -Filter "KasaDesk-*-windows-x86_64.msi" | Select-Object -First 1
-          if (-not $msi) { throw "MSI 가 없다" }
-          $names = @((gh release view "${{ inputs.tag }}" --json assets | ConvertFrom-Json).assets | ForEach-Object { $_.name })
-          if ($LASTEXITCODE -ne 0) { throw "릴리스 ${{ inputs.tag }} 를 못 읽었다 — 릴리스 기계가 먼저 만든다" }
-          # 이미 붙은 MSI 는 덮지 않는다 — 다시 구운 파일로 갈면 피드 서명과 어긋난다.
-          if ($names -contains $msi.Name) { Write-Host "이미 붙어 있다"; exit 0 }
-          gh release upload "${{ inputs.tag }}" $msi.FullName "$($msi.FullName).sha256"
-          if ($LASTEXITCODE -ne 0) { throw "MSI 를 못 붙였다" }
-
-      - name: Keep the build
-        if: inputs.tag == ''
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kasadesk-windows-x86_64
           path: dist/KasaDesk-*
+          if-no-files-found: error
           retention-days: 14
+
+  # 굽는 작업은 받아 온 코드와 크레이트를 돌리므로 쓰기 권한을 주지 않는다 — 릴리스에 붙이는 일만 여기서 한다.
+  attach:
+    if: inputs.tag != ''
+    needs: msi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kasadesk-windows-x86_64
+          path: dist
+
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          msi="KasaDesk-${TAG#v}-windows-x86_64.msi"
+          (cd dist && sha256sum -c "$msi.sha256")
+          names="$(gh release view "$TAG" --json assets --jq '.assets[].name')" || { echo "::error::릴리스 $TAG 를 못 읽었다 — 릴리스 기계가 먼저 만든다"; exit 1; }
+          # 이미 붙은 MSI 는 덮지 않는다 — 다시 구운 파일로 갈면 피드 서명과 어긋난다.
+          if grep -qxF "$msi" <<< "$names"; then echo "이미 붙어 있다"; exit 0; fi
+          gh release upload "$TAG" "dist/$msi" "dist/$msi.sha256"

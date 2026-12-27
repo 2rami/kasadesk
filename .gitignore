@@ -2,3 +2,4 @@
 /dist
 /vendor
 __pycache__/
+.DS_Store

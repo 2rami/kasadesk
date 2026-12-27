@@ -14,12 +14,14 @@ $binDir = Join-Path $targetDir "release"
 
 $tools = Join-Path $targetDir "tools"
 $wix = Join-Path $tools "wix-3.14.1"
-if (-not (Test-Path (Join-Path $wix "candle.exe"))) {
-    New-Item -ItemType Directory -Force -Path $tools | Out-Null
-    $zip = Join-Path $tools "wix314-binaries.zip"
+$zip = Join-Path $tools "wix314-binaries.zip"
+New-Item -ItemType Directory -Force -Path $tools | Out-Null
+if (-not (Test-Path $zip)) {
     Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip" -OutFile $zip
-    Expand-Archive -LiteralPath $zip -DestinationPath $wix -Force
 }
+if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31") { throw "WiX 의 sha256 이 다르다" }
+if (Test-Path $wix) { Remove-Item -Recurse -Force -LiteralPath $wix }
+Expand-Archive -LiteralPath $zip -DestinationPath $wix
 $work = Join-Path $targetDir "wix"
 New-Item -ItemType Directory -Force -Path $work, (Join-Path $root "dist") | Out-Null
 $obj = Join-Path $work "kasadesk.wixobj"
