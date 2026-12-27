@@ -1,0 +1,68 @@
+# 업데이트 피드 서명. dmg·MSI 가 릴리스에 다 붙은 뒤 릴리스 기계(scripts/release.py)가 부르고, 서명된 피드를 산출물로 받아 확인하고
+# 올린다. 개인키는 main 만 쓸 수 있는 environment(update-signing)의 비밀 KASADESK_UPDATE_ED25519 에만 있다. 여기서 도는 코드가
+# 열쇠를 쥐므로 main 에는 관리자만 쓰고, 자체 러너에서 돌리지 않는다.
+name: sign-feeds
+run-name: sign-feeds ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "릴리스 태그(vX.Y.Z)"
+        required: true
+      dmg_sha256:
+        description: "릴리스 기계가 확인한 dmg 의 sha256"
+        required: true
+      msi_sha256:
+        description: "릴리스에서 받은 MSI 의 sha256"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  SPARKLE_VER: "2.9.3"
+  SPARKLE_SHA256: 74a07da821f92b79310009954c0e15f350173374a3abe39095b4fc5096916be6
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    environment: update-signing
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # 태그에 박힌 공개키를 본다.
+          fetch-depth: 0
+
+      - name: Release files and Sparkle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::태그 모양이 vX.Y.Z 가 아니다"; exit 1; }
+          mkdir "$RUNNER_TEMP/assets" "$RUNNER_TEMP/sparkle"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.dmg' -p '*.msi' -D "$RUNNER_TEMP/assets"
+          curl -sSLf -o "$RUNNER_TEMP/sparkle.tar.xz" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VER/Sparkle-$SPARKLE_VER.tar.xz"
+          echo "$SPARKLE_SHA256  $RUNNER_TEMP/sparkle.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
+
+      - name: Sign
+        env:
+          ED_KEY: ${{ secrets.KASADESK_UPDATE_ED25519 }}
+          TAG: ${{ inputs.tag }}
+          DMG: ${{ inputs.dmg_sha256 }}
+          MSI: ${{ inputs.msi_sha256 }}
+        run: |
+          printf '%s' "$ED_KEY" | python3 scripts/feeds.py sign --tag "$TAG" --dmg "$DMG" --msi "$MSI" \
+            --assets "$RUNNER_TEMP/assets" --sign-update "$RUNNER_TEMP/sparkle/bin/sign_update" --out "$RUNNER_TEMP/feeds"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: feeds
+          path: ${{ runner.temp }}/feeds/*.xml
+          if-no-files-found: error
+          retention-days: 14

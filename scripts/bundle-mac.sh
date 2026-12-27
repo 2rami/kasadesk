@@ -10,7 +10,7 @@ cd "$ROOT"
 
 SPARKLE_VER="2.9.3"
 SPARKLE_SHA256="74a07da821f92b79310009954c0e15f350173374a3abe39095b4fc5096916be6"
-FEED="https://2rami.github.io/kasadesk/appcast.xml"
+FEED="https://2rami.github.io/kasadesk/v2/appcast.xml"
 ED_KEY="$(sed -n 's/^pub const ED_PUBLIC_KEY: &str = "\(.*\)";$/\1/p' src/update.rs)"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
 [[ -n "$ED_KEY" && -n "$VERSION" ]] || { echo "error: 버전 번호나 피드 공개키를 못 읽었다" >&2; exit 1; }
@@ -71,6 +71,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>$FEED</string>
     <key>SUPublicEDKey</key>
     <string>$ED_KEY</string>
+    <!-- 이 셋이 없으면 Sparkle 은 다른 열쇠로 서명한 버전도 Developer ID 가 같으면 깐다. -->
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SUSignedFeedFailureExpirationInterval</key>
+    <integer>0</integer>
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>SUAutomaticallyUpdate</key>

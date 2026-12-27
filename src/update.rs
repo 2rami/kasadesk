@@ -3,11 +3,12 @@
 //! 고르기 화면에 「새 버전」 칩을 띄운다 — 누르거나 앱을 끄면 설치한다.
 //! 격리 실행(`KASATERM_VIEW_STATE`·`KASATERM_VIEW_KEY`)과 설치본이 아닌 실행(cargo 산출물)은 업데이트하지 않는다.
 
-/// 피드 서명 공개키(Sparkle EdDSA, 맥 번들의 `SUPublicEDKey` 와 같다). 개인키는 릴리스 기계에만 있다 — `scripts/release.py`.
+/// 피드 서명 공개키(Sparkle EdDSA, 맥 번들의 `SUPublicEDKey` 와 같다). 개인키는 GitHub 비밀에만 있다 — `scripts/feeds.py`.
+/// 카사텀 `screen_stream/desk.rs` 에도 같은 값이 있다.
 #[cfg(any(windows, test))]
 pub const ED_PUBLIC_KEY: &str = "LEspOJR62N02A/l32YWcZYT24qrbP8urZxOTAyWeQ/I=";
 #[cfg(windows)]
-pub const WIN_FEED: &str = "https://2rami.github.io/kasadesk/appcast-win.xml";
+pub const WIN_FEED: &str = "https://2rami.github.io/kasadesk/v2/appcast-win.xml";
 
 fn isolated() -> bool {
     ["KASATERM_VIEW_STATE", "KASATERM_VIEW_KEY"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
@@ -243,11 +244,15 @@ mod windows {
 mod tests {
     use super::*;
 
+    // sign_update 가 피드에 서명하면서 다시 쓴 모양(닫는 태그·끝의 서명 주석).
     const FEED: &str = r#"<?xml version="1.0"?><rss><channel><title>KasaDesk</title>
         <item><title>0.1.2</title><sparkle:version>0.1.2</sparkle:version>
         <enclosure url="https://github.com/2rami/kasadesk/releases/download/v0.1.2/KasaDesk-0.1.2-windows-x86_64.msi"
-            sparkle:os="windows" sparkle:edSignature="c2ln" length="4096" type="application/octet-stream"/></item>
-        <item><title>0.1.1</title><sparkle:version>0.1.1</sparkle:version></item></channel></rss>"#;
+            sparkle:os="windows" sparkle:edSignature="c2ln" length="4096" type="application/octet-stream"></enclosure></item>
+        <item><title>0.1.1</title><sparkle:version>0.1.1</sparkle:version></item></channel></rss><!-- sparkle-signatures:
+edSignature: ZmVlZA==
+length: 600
+-->"#;
 
     #[test]
     fn reads_the_newest_item_of_a_feed() {

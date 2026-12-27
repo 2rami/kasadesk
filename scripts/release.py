@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-"""KasaDesk 릴리스 — 맥 릴리스 기계에서 돈다(개발 맥이 먼저, 맥미니가 예비). 카사텀 미리보기 배포와 같은 길이다.
+"""KasaDesk 릴리스 — 맥 릴리스 기계(개발 맥)에서만 돈다. 카사텀 미리보기 배포와 같은 길이다.
 
-  python3 scripts/release.py [커밋]      # 기본은 origin/main 끝
+  python3 scripts/release.py [커밋]            # 기본은 origin/main 끝
+  python3 scripts/release.py --feeds X.Y.Z     # 릴리스까지 나가고 피드에서 멈춘 버전의 피드만
 
 1. 버전 번호를 정한다(마지막 태그의 다음 조각, 처음이면 Cargo.toml 버전) — 다르면 버전 커밋을 main 에 올린다.
 2. 맥: Developer ID·hardened runtime 으로 굽고 dmg 를 만들어 공증·staple 한다.
 3. 태그와 GitHub 릴리스(dmg)를 만들고, Windows 굽기(.github/workflows/release.yml)를 그 태그로 불러 MSI 를 붙이게 한다.
-4. dmg·MSI 에 이 앱 전용 EdDSA 키로 서명해 docs/appcast.xml·appcast-win.xml 을 main 에 올리고, Pages 가 새 버전을 내줄 때까지 기다린다.
+4. 피드 서명(.github/workflows/sign-feeds.yml)을 불러 돌아온 피드를 앱에 박힌 공개키로 확인하고 docs/v2/ 로 main 에 올린 뒤, Pages 가
+   그대로 내줄 때까지 기다린다. docs/appcast*.xml 은 예전 열쇠를 믿는 앱(0.1.22 까지)이 읽는 자리라, 새 열쇠를 처음 실은 버전만
+   예전 열쇠로 서명해 한 번 올리고 그 뒤로는 고치지 않는다. 그 버전이 두 플랫폼에 나간 것을 보면 예전 열쇠 파일은 쓸 데가 없다.
 
 Windows MSI 는 저장소 변수 WINDOWS_RUNNER(집 PC 자체 러너 kasa-home)가 굽는다. 한 번에 한 기계에서만 돌린다 — 두 곳에서
 동시에 돌리면 버전 커밋이 엇갈린다.
 
-비밀값은 릴리스 기계에만 있다 — EdDSA 개인키(~/.config/kasadesk-release/, 개발 맥·맥미니·집 PC 에 같은 키), Developer ID 가 든
-열쇠고리, 공증 프로필(AC_NOTARY). 저장소·로그에는 남기지 않는다.
+피드 서명 열쇠는 GitHub environment 의 비밀에만 있고 어느 기계에도 두지 않는다. 릴리스 기계에는 Developer ID 가 든 열쇠고리와 공증
+프로필(AC_NOTARY)만 있다.
 """
 
 import argparse
 import calendar
-import email.utils
 import hashlib
 import json
 import os
@@ -25,16 +27,21 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
 
+import feeds
+
 REPO = "2rami/kasadesk"
 REMOTE = f"https://github.com/{REPO}.git"
-PAGES = "https://2rami.github.io/kasadesk"
+PAGES = feeds.PAGES
 HOME = Path.home()
 WORK = HOME / ".local/share/kasadesk-release"
-ED_KEY = HOME / ".config/kasadesk-release/sparkle-ed25519.key"
+# 예전 열쇠 — 새 열쇠를 처음 실은 버전을 이전 앱에게 건널 때 한 번만 쓴다.
+LEGACY_KEY = HOME / ".config/kasadesk-release/sparkle-ed25519.key"
+LEGACY_PUBLIC_KEY = "LEspOJR62N02A/l32YWcZYT24qrbP8urZxOTAyWeQ/I="
 SIGN_UPDATE = WORK / "Sparkle/bin/sign_update"
 # 맥미니는 서명 전용 열쇠고리를 따로 두고, 개발 맥은 로그인 열쇠고리에 Developer ID 가 있다.
 KEYCHAIN = next((k for k in (HOME / "Library/Keychains/codesign.keychain-db", HOME / "Library/Keychains/login.keychain-db")
@@ -43,7 +50,6 @@ UNLOCK = HOME / "bin/unlock-signing"
 NOTARY_PROFILE = "AC_NOTARY"
 TEAM = "L366799VND"
 GH = shutil.which("gh") or str(HOME / ".local/bin/gh")
-MIN_MACOS = "13.0"
 
 
 class Stop(Exception):
@@ -124,33 +130,12 @@ def sha256(path):
     return h.hexdigest()
 
 
-def ed_signature(path):
-    out = run(SIGN_UPDATE, "--ed-key-file", ED_KEY, path, quiet=True)
-    sig = re.search(r'sparkle:edSignature="([^"]+)"', out)
-    length = re.search(r'length="(\d+)"', out)
-    if not sig or not length or int(length.group(1)) != path.stat().st_size:
-        raise Stop(f"{path.name} 서명 출력이 이상하다")
-    return sig.group(1), int(length.group(1))
-
-
-def feed(version, url, signature, length, windows):
-    os_attr = ' sparkle:os="windows"' if windows else ""
-    minimum = "" if windows else f"\n      <sparkle:minimumSystemVersion>{MIN_MACOS}</sparkle:minimumSystemVersion>"
-    return f"""<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>KasaDesk</title>
-    <link>{PAGES}/{'appcast-win.xml' if windows else 'appcast.xml'}</link>
-    <item>
-      <title>{version}</title>
-      <pubDate>{email.utils.formatdate(usegmt=True)}</pubDate>
-      <sparkle:version>{version}</sparkle:version>
-      <sparkle:shortVersionString>{version}</sparkle:shortVersionString>{minimum}
-      <enclosure url="{url}"{os_attr} sparkle:edSignature="{signature}" length="{length}" type="application/octet-stream"/>
-    </item>
-  </channel>
-</rss>
-"""
+def legacy_feed(platform, version, package):
+    """예전 열쇠를 믿는 앱에게 새 열쇠를 처음 실은 버전을 건네는 피드. 이 파일은 그 버전에서 멈춘다."""
+    signature = feeds.sign_update(SIGN_UPDATE, LEGACY_KEY.read_text(), package, "-p")
+    raw = feeds.render(platform, version, signature, package.stat().st_size, PAGES).encode()
+    feeds.check(platform, raw, version, package, LEGACY_PUBLIC_KEY, signed=False)
+    return raw
 
 
 def checkout(commit):
@@ -217,22 +202,28 @@ def build_mac(repo, version, out):
     return dmg
 
 
-def windows_msi(repo, tag, out):
+def workflow(name, what, **fields):
+    """main 의 워크플로를 불러 끝날 때까지 기다리고 실행 번호를 돌려준다."""
     dispatched = time.time()
-    run(GH, "workflow", "run", "release.yml", "-R", REPO, "--ref", "main", "-f", f"tag={tag}", quiet=True)
+    run(GH, "workflow", "run", name, "-R", REPO, "--ref", "main", *(p for k, v in fields.items() for p in ("-f", f"{k}={v}")), quiet=True)
     run_id = None
     for _ in range(30):
         time.sleep(10)
-        rows = json.loads(run(GH, "run", "list", "-R", REPO, "--workflow", "release.yml", "--event", "workflow_dispatch",
+        rows = json.loads(run(GH, "run", "list", "-R", REPO, "--workflow", name, "--event", "workflow_dispatch",
                               "-L", "5", "--json", "databaseId,createdAt", quiet=True))
         fresh = [r for r in rows if calendar.timegm(time.strptime(r["createdAt"], "%Y-%m-%dT%H:%M:%SZ")) >= dispatched - 30]
         if fresh:
             run_id = fresh[0]["databaseId"]
             break
     if not run_id:
-        raise Stop("Windows 굽기 실행을 못 찾았다")
-    log(f"Windows 굽기 https://github.com/{REPO}/actions/runs/{run_id}")
+        raise Stop(f"{what} 실행을 못 찾았다")
+    log(f"{what} https://github.com/{REPO}/actions/runs/{run_id}")
     run(GH, "run", "watch", str(run_id), "-R", REPO, "--exit-status", quiet=True, timeout=5400)
+    return str(run_id)
+
+
+def windows_msi(tag, out):
+    workflow("release.yml", "Windows 굽기", tag=tag)
     for stale in out.glob("KasaDesk-*-windows-x86_64.msi"):
         stale.unlink()
     run(GH, "release", "download", tag, "-R", REPO, "-p", "KasaDesk-*-windows-x86_64.msi", "-D", out, quiet=True)
@@ -242,18 +233,34 @@ def windows_msi(repo, tag, out):
     return found[0]
 
 
-def publish_feeds(repo, version, tag, dmg, msi):
-    base = f"https://github.com/{REPO}/releases/download/{tag}"
-    mac_sig, mac_len = ed_signature(dmg)
-    win_sig, win_len = ed_signature(msi)
+def signed_feeds(repo, version, tag, packages, out):
+    run_id = workflow("sign-feeds.yml", "피드 서명", tag=tag, dmg_sha256=sha256(packages["mac"]), msi_sha256=sha256(packages["windows"]))
+    with tempfile.TemporaryDirectory(dir=out) as d:
+        run(GH, "run", "download", run_id, "-R", REPO, "-n", "feeds", "-D", d, quiet=True)
+        raw = {platform: Path(d, name).read_bytes() for platform, name in feeds.NAMES.items()}
+    for platform, content in raw.items():
+        feeds.check(platform, content, version, packages[platform], feeds.public_key(repo))
+    return raw
+
+
+def bridging(repo):
+    return not (repo / "docs/v2" / feeds.NAMES["mac"]).exists()
+
+
+def publish_feeds(repo, version, tag, dmg, msi, out):
+    feeds.publishable(version, repo)
+    packages = {"mac": dmg, "windows": msi}
+    files = {f"v2/{feeds.NAMES[p]}": raw for p, raw in signed_feeds(repo, version, tag, packages, out).items()}
+    if bridging(repo):
+        files.update({feeds.NAMES[p]: legacy_feed(p, version, package) for p, package in packages.items()})
     for attempt in range(5):
         git("fetch", "-q", "origin", cwd=repo)
         git("checkout", "-q", "-f", "-B", "main", "origin/main", cwd=repo)
         docs = repo / "docs"
-        docs.mkdir(exist_ok=True)
+        (docs / "v2").mkdir(parents=True, exist_ok=True)
         (docs / ".nojekyll").write_text("")
-        (docs / "appcast.xml").write_text(feed(version, f"{base}/{dmg.name}", mac_sig, mac_len, windows=False))
-        (docs / "appcast-win.xml").write_text(feed(version, f"{base}/{msi.name}", win_sig, win_len, windows=True))
+        for name, raw in files.items():
+            (docs / name).write_bytes(raw)
         git("add", "docs", cwd=repo)
         git("commit", "-q", "-m", f"chore(release): v{version} 피드", cwd=repo)
         if subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=repo).returncode == 0:
@@ -266,12 +273,8 @@ def publish_feeds(repo, version, tag, dmg, msi):
         run(GH, "api", "-X", "POST", f"repos/{REPO}/pages", "-f", "source[branch]=main", "-f", "source[path]=/docs", quiet=True)
     for _ in range(60):
         try:
-            with urllib.request.urlopen(f"{PAGES}/appcast.xml?t={time.time()}", timeout=20) as r:
-                mac = r.read().decode()
-            with urllib.request.urlopen(f"{PAGES}/appcast-win.xml?t={time.time()}", timeout=20) as r:
-                win = r.read().decode()
-            if f"<sparkle:version>{version}</sparkle:version>" in mac and f"<sparkle:version>{version}</sparkle:version>" in win:
-                return
+            if all(urllib.request.urlopen(f"{PAGES}/{name}?t={time.time()}", timeout=20).read() == raw for name, raw in files.items()):
+                return [f"{PAGES}/{name}" for name in files]
         except OSError:
             pass
         time.sleep(15)
@@ -281,11 +284,25 @@ def publish_feeds(repo, version, tag, dmg, msi):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("commit", nargs="?")
+    ap.add_argument("--feeds", metavar="X.Y.Z")
     args = ap.parse_args()
-    for need in (ED_KEY, SIGN_UPDATE, KEYCHAIN):
+    repo, head = checkout(args.commit)
+    for need in (KEYCHAIN, feeds.OPENSSL, *((LEGACY_KEY, SIGN_UPDATE) if bridging(repo) else ())):
         if not Path(need).exists():
             raise Stop(f"{need} 가 없다 — 릴리스 기계 준비가 덜 됐다")
-    repo, head = checkout(args.commit)
+    secrets = json.loads(run(GH, "secret", "list", "-R", REPO, "--env", "update-signing", "--json", "name", quiet=True))
+    if "KASADESK_UPDATE_ED25519" not in {row["name"] for row in secrets}:
+        raise Stop("GitHub environment(update-signing)에 피드 서명 열쇠가 없다")
+    # environment 가 없을 때 워크플로가 먼저 돌면 GitHub 가 제한 없는 것을 스스로 만든다.
+    allowed = json.loads(run(GH, "api", f"repos/{REPO}/environments/update-signing/deployment-branch-policies", quiet=True))["branch_policies"]
+    if [row["name"] for row in allowed] != ["main"]:
+        raise Stop("environment(update-signing)를 main 만 쓰게 제한하지 않았다")
+    if feeds.public_key(repo) == LEGACY_PUBLIC_KEY:
+        raise Stop("앱에 박힌 공개키가 아직 예전 것이다 — 이대로 내면 v2 피드가 예전 열쇠에 묶인다")
+    if args.feeds:
+        out = WORK / "out" / f"v{args.feeds}"
+        print("\n".join(publish_feeds(repo, args.feeds, f"v{args.feeds}", *(out / feeds.asset(p, args.feeds) for p in feeds.NAMES), out)))
+        return
     version, previous = next_version(repo)
     tag = f"v{version}"
     if git("tag", "-l", tag, cwd=repo):
@@ -302,18 +319,18 @@ def main():
     span = f"v{previous}..{commit}" if previous else commit
     notes = git("log", "--format=- %s", "--no-merges", span, cwd=repo) or "- 첫 버전"
     run(GH, "release", "create", tag, dmg, "-R", REPO, "--title", f"KasaDesk {version}", "--notes", notes, "--verify-tag", quiet=True)
-    msi = windows_msi(repo, tag, out)
+    msi = windows_msi(tag, out)
     log(f"Windows {msi.name}")
-    publish_feeds(repo, version, tag, dmg, msi)
+    published = publish_feeds(repo, version, tag, dmg, msi, out)
     print(json.dumps({"version": version, "tag": tag, "commit": commit,
                       "dmg": {"name": dmg.name, "size": dmg.stat().st_size, "sha256": sha256(dmg)},
                       "msi": {"name": msi.name, "size": msi.stat().st_size, "sha256": sha256(msi)},
-                      "feeds": [f"{PAGES}/appcast.xml", f"{PAGES}/appcast-win.xml"]}, ensure_ascii=False))
+                      "feeds": published}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except Stop as e:
+    except (Stop, feeds.Bad) as e:
         print(f"[release] 멈춤: {e}", file=sys.stderr)
         sys.exit(1)
