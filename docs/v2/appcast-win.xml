@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>KasaDesk</title>
+    <link>https://2rami.github.io/kasadesk/v2/appcast-win.xml</link>
+    <item>
+      <title>0.1.23</title>
+      <pubDate>Mon, 28 Dec 2026 01:53:23 GMT</pubDate>
+      <sparkle:version>0.1.23</sparkle:version>
+      <sparkle:shortVersionString>0.1.23</sparkle:shortVersionString>
+      <enclosure url="https://github.com/2rami/kasadesk/releases/download/v0.1.23/KasaDesk-0.1.23-windows-x86_64.msi" sparkle:os="windows" sparkle:edSignature="ghIz37xRIeANET3iEsP3maQFlSLSn+bLgCvnU2A/HvHI3EL9XAaiqZtXQa7zyfIZY8XTzH5IXcfbQorabDdWAQ==" length="16613376" type="application/octet-stream"></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: s2Dlx1ybQbE7VNh12qUnmLCaz3QE55CMXxgxmpiR9bCFQNqVrWZFkz0GjYSK7JJALHm02xkD5ceBciuJ/mRUCw==
+length: 1044
+-->
