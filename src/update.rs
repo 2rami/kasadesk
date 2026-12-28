@@ -6,7 +6,7 @@
 /// 피드 서명 공개키(Sparkle EdDSA, 맥 번들의 `SUPublicEDKey` 와 같다). 개인키는 GitHub 비밀에만 있다 — `scripts/feeds.py`.
 /// 카사텀 `screen_stream/desk.rs` 에도 같은 값이 있다.
 #[cfg(any(windows, test))]
-pub const ED_PUBLIC_KEY: &str = "LEspOJR62N02A/l32YWcZYT24qrbP8urZxOTAyWeQ/I=";
+pub const ED_PUBLIC_KEY: &str = "8K5XIDxodr9h+oQhxOh2u2sLuKsWOnnoXKIWF46LVaI=";
 #[cfg(windows)]
 pub const WIN_FEED: &str = "https://2rami.github.io/kasadesk/v2/appcast-win.xml";
 
