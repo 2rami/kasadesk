@@ -15,11 +15,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::roster::{DeviceKind, Machine};
 
-/// 기본 관문 — 리그는 `KASATERM_VIEW_GATEWAY`. 옛 이름(`kasaterm.debimarlene.com`)도 같은 관문으로 살아 있다.
+/// 기본 관문 — 리그는 `KASATERM_VIEW_GATEWAY`.
 const DEFAULT_GATEWAY: &str = "https://kasaterm.kasa.page";
+/// 같은 관문의 옛 이름. 0.1.0 에서 로그인한 컴퓨터는 이 이름을 저장해 두었다 — 읽을 때 새 이름으로 바꿔, 옛 이름이 걷혀도 로그인이
+/// 이어지게 한다.
+const LEGACY_GATEWAY: &str = "https://kasaterm.debimarlene.com";
 /// 같은 관문의 공식 이름들. 관문은 어느 이름으로 불러도 승인 주소를 제 공개 이름(지금은 옛 이름)으로 돌려준다 — 그래서 승인
 /// 주소는 부른 이름이 아니라 이 목록으로 가린다.
-const GATEWAY_ORIGINS: [&str; 2] = ["https://kasaterm.kasa.page", "https://kasaterm.debimarlene.com"];
+const GATEWAY_ORIGINS: [&str; 2] = [DEFAULT_GATEWAY, LEGACY_GATEWAY];
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// 브라우저 로그인을 기다리는 상한 — 관문 요청 수명(10분)과 같다.
 const OAUTH_WAIT: Duration = Duration::from_secs(10 * 60);
@@ -98,8 +101,12 @@ fn path(state: &Path) -> PathBuf {
 
 pub fn load(state: &Path) -> Option<Credential> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path(state)).ok()?).ok()?;
+    let origin = match v.get("origin")?.as_str()? {
+        LEGACY_GATEWAY => DEFAULT_GATEWAY,
+        origin => origin,
+    };
     Some(Credential {
-        origin: v.get("origin")?.as_str()?.to_string(),
+        origin: origin.to_string(),
         token: v.get("token")?.as_str()?.to_string(),
         account: v.get("account")?.as_str()?.to_string(),
         display: v.get("display").and_then(Value::as_str).unwrap_or_default().to_string(),
@@ -550,6 +557,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(path(&dir)).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        save(&dir, &Credential { origin: LEGACY_GATEWAY.into(), token: "t".into(), account: "a".into(), display: "에이".into() }).unwrap();
+        assert_eq!(load(&dir).unwrap().origin, DEFAULT_GATEWAY, "옛 이름으로 저장한 로그인도 새 이름으로 부른다");
         clear(&dir);
         assert_eq!(load(&dir), None);
         let id = install_id(&dir);
