@@ -5,14 +5,14 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KasaDesk</title>
     <link>https://2rami.github.io/kasadesk/v2/appcast-win.xml</link>
     <item>
-      <title>0.1.23</title>
-      <pubDate>Mon, 28 Dec 2026 01:53:23 GMT</pubDate>
-      <sparkle:version>0.1.23</sparkle:version>
-      <sparkle:shortVersionString>0.1.23</sparkle:shortVersionString>
-      <enclosure url="https://github.com/2rami/kasadesk/releases/download/v0.1.23/KasaDesk-0.1.23-windows-x86_64.msi" sparkle:os="windows" sparkle:edSignature="ghIz37xRIeANET3iEsP3maQFlSLSn+bLgCvnU2A/HvHI3EL9XAaiqZtXQa7zyfIZY8XTzH5IXcfbQorabDdWAQ==" length="16613376" type="application/octet-stream"></enclosure>
+      <title>0.1.24</title>
+      <pubDate>Wed, 30 Dec 2026 17:06:58 GMT</pubDate>
+      <sparkle:version>0.1.24</sparkle:version>
+      <sparkle:shortVersionString>0.1.24</sparkle:shortVersionString>
+      <enclosure url="https://github.com/2rami/kasadesk/releases/download/v0.1.24/KasaDesk-0.1.24-windows-x86_64.msi" sparkle:os="windows" sparkle:edSignature="UuY8U3AFZMYunBAUcpmXkzjma0IU0rB06rReWH/yBBKpWG76I7RdWtlpse59DwZXcAvN34T6I8Ch9sMy0SafCA==" length="16609280" type="application/octet-stream"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: s2Dlx1ybQbE7VNh12qUnmLCaz3QE55CMXxgxmpiR9bCFQNqVrWZFkz0GjYSK7JJALHm02xkD5ceBciuJ/mRUCw==
+edSignature: 7QQy6jj53ZXblLfrX/EatLK9DWwUaP+/eWP/mi65AiqdMWVqvnYYgZmwB+0tB8oyaMB9zhnvsHrAdLysrAh3AA==
 length: 1044
 -->
