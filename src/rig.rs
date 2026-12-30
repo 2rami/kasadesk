@@ -93,6 +93,11 @@ pub struct Rig {
     pub choose: Option<(String, String)>,
 }
 
+/// 정한 때에 스스로 끝나는 실행은 검증뿐이다 — 창을 다른 창 뒤에 두고 포커스를 가져오지 않는다.
+pub fn unattended() -> bool {
+    std::env::var_os("KASATERM_VIEW_TEST_QUIT_MS").is_some()
+}
+
 fn ms(v: &str) -> Option<Duration> {
     v.trim().parse::<u64>().ok().map(Duration::from_millis)
 }

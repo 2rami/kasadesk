@@ -96,7 +96,14 @@ fn main() -> anyhow::Result<()> {
         log_to(&state.join("kasadesk.log"));
     }
     eprintln!("[kasadesk] {} 시작 — 본 앱 {app}", env!("CARGO_PKG_VERSION"));
-    let event_loop = EventLoop::<desk::Ev>::with_user_event().build()?;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut event_loop = EventLoop::<desk::Ev>::with_user_event();
+    #[cfg(target_os = "macos")]
+    if rig::unattended() {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        event_loop.with_activation_policy(ActivationPolicy::Accessory).with_activate_ignoring_other_apps(false);
+    }
+    let event_loop = event_loop.build()?;
     let proxy = event_loop.create_proxy();
     {
         let _rt = rt.enter();

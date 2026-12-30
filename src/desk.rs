@@ -18,7 +18,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{CursorIcon, Fullscreen, Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
 
 use crate::account::{self, Credential, Session};
 use crate::login::{Action, Login};
@@ -344,6 +344,7 @@ impl Desk {
                 eprintln!("[kasadesk] 창을 못 만든다: {e}");
                 return;
             }
+        let attrs = if crate::rig::unattended() { attrs.with_active(false).with_window_level(WindowLevel::AlwaysOnBottom) } else { attrs };
         };
         // 본 앱과 같은 입력기 길 — macOS 는 이 앱이 한글을 조합하고, 그 밖은 OS 입력기.
         window.set_ime_allowed(cfg!(not(target_os = "macos")));
