@@ -51,6 +51,8 @@ Move with `W` `A` `S` `D`, scroll to go forward and back, and hold the right mou
 
 KasaTerm on the other computer gives KasaDesk a screen-only key. It shows and controls the screen but cannot open port forwarding.
 
+KasaDesk connects the two computers directly whenever it can. When it can't, it goes through a public relay far away: 1280×800 at up to 8 fps, without sound or room previews. The stream stays end-to-end encrypted. KasaDesk returns to full quality once a direct connection comes up, and if the computer can't be reached at all, the window says so.
+
 ## Power
 
 Click the power button on a tower or the **전원** (Power) chip to wake a computer. Set the wake method per computer in `wake.json` inside the state folder, `~/Library/Application Support/kasaterm/desk` on macOS or `%LOCALAPPDATA%/kasaterm/desk` on Windows. Keys are account device IDs or KasaNet node IDs.

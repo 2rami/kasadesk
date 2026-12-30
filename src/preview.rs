@@ -13,7 +13,7 @@ use kasa_cast::{Config, Event, Frame, Watch};
 use kasa_castview::Start;
 use openh264::{decoder::Decoder, formats::YUVSource};
 
-use crate::net::Net;
+use crate::net::{Net, Route};
 use crate::roster::Machine;
 
 pub const WIDTH: u32 = 512;
@@ -397,7 +397,8 @@ impl Previews {
                 previous: None,
                 denied: false,
             });
-            changed |= feed.update(now, profile, || net.start_view(&m.label), wake.clone());
+            // 미리보기는 가까운 길로만 — 공용 중계는 보고 있는 화면 하나를 싣기도 좁다.
+            changed |= feed.update(now, profile, || net.start_view(&m.label, Route::Near), wake.clone());
             if let Some(at) = feed.due {
                 next = Some(next.map_or(at, |prev| prev.min(at)));
             }

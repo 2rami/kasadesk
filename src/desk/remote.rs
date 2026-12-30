@@ -17,6 +17,7 @@ const INSET: f32 = 3.0;
 const SLOT: f32 = 40.0;
 const ICON: f32 = 18.0;
 const FONT: f32 = 12.5;
+const FAR: &str = "두 기기를 바로 잇지 못해 먼 중계 서버를 거쳐요. 느리고 화질이 낮고 소리가 안 나요";
 
 fn upload(g: &mut GridRenderer, v: &mut ScreenView, key: &str) {
     let next = v.new_surface().or_else(|| if g.has_image(key) { None } else { v.current_surface() });
@@ -121,6 +122,7 @@ pub(super) fn hot(v: &ScreenView, p: (f64, f64)) -> Option<Rect> {
 
 /// 위 왼쪽에 「내 기기」 동그라미와 기기 이름 판, 오른쪽에 아이콘 유리 판과 「조작」 판을 띄운다. 창이 좁으면 「조작」 글을
 /// 먼저 접고, 그래도 안 들어가면 아이콘 판을 둘째 줄로 내린다. 이름 판은 남는 자리에만 줄여 넣는다.
+/// `far` 는 공용 중계로 붙은 화면 — 참이면 까닭도 아래에 띄운다.
 pub(super) fn paint(
     g: &mut GridRenderer,
     ui: &mut Ui,
@@ -131,6 +133,7 @@ pub(super) fn paint(
     cursor: (f32, f32),
     fullscreen: bool,
     feedback: bool,
+    far: Option<bool>,
 ) {
     v.surface = on;
     upload(g, v, key);
@@ -161,7 +164,7 @@ pub(super) fn paint(
                 ..Item::new(Button::Zoom, Icon::ZoomIn, "맞춤 크기로", false)
             });
         }
-        if v.audio.shown() {
+        if v.audio.shown() && far.is_none() {
             let icon = if v.audio.on { Icon::Sound } else { Icon::Muted };
             items.push(Item::new(Button::Audio, icon, v.audio.text(), false));
         }
@@ -192,7 +195,11 @@ pub(super) fn paint(
 
     if name_room >= 96.0 {
         let name = fit(g, ui, &v.label, 13.0, true, name_room - 45.0).into_owned();
-        let status = if live { v.hud() } else { String::new() };
+        let status = match (live, far) {
+            (false, _) => String::new(),
+            (true, None) => v.hud(),
+            (true, Some(_)) => v.hud().replace("중계", "먼 중계"),
+        };
         let text_w = ui.measure(g, &name, 13.0, true).max(ui.measure(g, &status, 10.5, false));
         let r = (FLOOR, TOP, (text_w + 45.0).min(name_room), BAR);
         glass::capsule(g, back_drop, r, BAR / 2.0, glass::CLEAR);
@@ -308,9 +315,12 @@ pub(super) fn paint(
         }
         v.key_menu = Some(rows);
     }
-    if live && v.control {
-        let note = v.input_note();
-        let msg = note.as_deref().unwrap_or(&v.preedit);
+    if live {
+        let note = v.input_note().filter(|_| v.control);
+        let msg = match note.as_deref().or(Some(v.preedit.as_str()).filter(|_| v.control)) {
+            None | Some("") if far == Some(true) => FAR,
+            msg => msg.unwrap_or_default(),
+        };
         if !msg.is_empty() {
             let msg = fit(g, ui, msg, 13.0, false, width - 50.0);
             let tw = ui.measure(g, &msg, 13.0, false);

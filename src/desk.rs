@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::{Duration, Instant};
 
-use kasa_castview::{key_mods, Click, ScreenView, Surface};
+use kasa_castview::{key_mods, Click, ScreenView, Start, Surface};
 use kasa_gridview::{GridFonts, GridRenderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -22,7 +22,7 @@ use winit::window::{CursorIcon, Fullscreen, Window, WindowAttributes, WindowId, 
 
 use crate::account::{self, Credential, Session};
 use crate::login::{Action, Login};
-use crate::net::Net;
+use crate::net::{Net, Route};
 use crate::rig::PickerAction;
 use crate::roster::Machine;
 use crate::scene::Room;
@@ -30,6 +30,8 @@ use crate::text::Ui;
 
 /// 보는 창의 연결이 닫히면 이만큼 뒤 다시 붙는다 — 그 기기 재시작·직통이 늦게 서는 경우. 본 앱 화면 탭과 같은 값.
 const RETRY_AFTER: Duration = Duration::from_secs(3);
+/// 느린 길로 붙은 화면이 보인 뒤 까닭을 띄워 두는 시간. 그 뒤로는 이름 판의 길 표시만 남긴다.
+const FAR_NOTICE: Duration = Duration::from_secs(10);
 const FONT_SIZE: f32 = 13.0;
 const PICKER_MIN: LogicalSize<f64> = LogicalSize::new(360.0, 300.0);
 const BG: [u8; 4] = [24, 24, 27, 255];
@@ -72,6 +74,10 @@ struct Win {
     /// 「화면 2/3」으로 고른 그 기기 화면 번호.
     display: Option<u32>,
     closed_since: Option<Instant>,
+    /// `view` 를 연 길.
+    route: Route,
+    /// 느린 길 알림을 걷을 때.
+    far_notice: Option<Instant>,
     cursor: (f32, f32),
     vertical_edges: VerticalEdges,
     input_feedback: InputFeedback,
@@ -338,13 +344,13 @@ impl Desk {
             .with_title("KasaDesk")
             .with_inner_size(LogicalSize::new(1280.0, 800.0));
         let attrs = if label.is_none() { attrs.with_min_inner_size(PICKER_MIN) } else { attrs };
+        let attrs = if crate::rig::unattended() { attrs.with_active(false).with_window_level(WindowLevel::AlwaysOnBottom) } else { attrs };
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
                 eprintln!("[kasadesk] 창을 못 만든다: {e}");
                 return;
             }
-        let attrs = if crate::rig::unattended() { attrs.with_active(false).with_window_level(WindowLevel::AlwaysOnBottom) } else { attrs };
         };
         // 본 앱과 같은 입력기 길 — macOS 는 이 앱이 한글을 조합하고, 그 밖은 OS 입력기.
         window.set_ime_allowed(cfg!(not(target_os = "macos")));
@@ -356,7 +362,7 @@ impl Desk {
             }
         };
         let mut win = Win {
-            gpu, window, label, view: None, display: None, closed_since: None,
+            gpu, window, label, view: None, display: None, closed_since: None, route: Route::Searching, far_notice: None,
             cursor: (0.0, 0.0), vertical_edges: VerticalEdges::default(), input_feedback: InputFeedback::default(), occluded: false, pointer_in: false,
             room: Room::default(), rgb:Default::default(), rgb_machine:None, preview: Default::default(), preview_pending: Default::default(), ui: Ui::new(),
         };
@@ -368,19 +374,38 @@ impl Desk {
         self.windows.insert(win.window.id(), win);
     }
 
-    /// 보는 창만 연결을 쥔다. 닫힌 연결은 `RETRY_AFTER` 뒤 다시 붙고, 그동안의 까닭은 이어 보인다.
+    /// 보는 창만 연결을 쥔다. 닫힌 연결은 `RETRY_AFTER` 뒤 다시 붙고, 그동안의 까닭은 이어 보인다. 길을 기다리는 창은 길이
+    /// 서는 대로, 열린 화면은 더 나은 길이 자리 잡는 대로 다시 연다.
     fn sync(&mut self) {
         let now = Instant::now();
         for w in self.windows.values_mut() {
             let Some(label) = w.label.clone() else { continue };
+            if let Some(until) = w.far_notice {
+                if !w.view.as_ref().is_some_and(ScreenView::has_frame) {
+                    w.far_notice = Some(now + FAR_NOTICE);
+                } else if now >= until {
+                    w.far_notice = None;
+                    w.window.request_redraw();
+                }
+            }
+            let (route, why) = self.net.route(&label);
             let previous = match &w.view {
                 Some(v) if !v.closed() => {
                     w.closed_since = None;
-                    continue;
+                    if !self.net.should_move(&label, w.route == Route::Far) {
+                        continue;
+                    }
+                    Some("더 나은 길로 옮기고 있어요".to_string())
+                }
+                Some(v) if !w.route.connects() => {
+                    if !route.connects() && v.status() == why {
+                        continue;
+                    }
+                    Some("화면을 열고 있어요".to_string())
                 }
                 Some(v) => {
                     let since = *w.closed_since.get_or_insert(now);
-                    if now.duration_since(since) < RETRY_AFTER {
+                    if route.connects() && now.duration_since(since) < RETRY_AFTER {
                         continue;
                     }
                     Some(v.status())
@@ -389,17 +414,23 @@ impl Desk {
             };
             w.vertical_edges.clear();
             w.input_feedback.clear();
-            w.view = None;
+            let kept = w.view.take().map(|v| (v.control, v.zoom, v.focus));
             w.gpu.drop_image(TEXTURE);
             let proxy = self.proxy.clone();
             let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || drop(proxy.send_event(Ev::Wake)));
             let fit = w.window.available_monitors().map(|m| m.size()).fold((0, 0), |a, s| if s.width * s.height > a.0 * a.1 { (s.width, s.height) } else { a });
-            let start = self.net.start_view(&label);
-            if let Some(view) = ScreenView::open(&label, fit, w.display, self.test.silent_audio, start, wake) {
+            let start = if route.connects() { self.net.start_view(&label, route) } else { Start::Wait(why.into()) };
+            if let Some(mut view) = ScreenView::open(&label, fit, w.display, self.test.silent_audio, start, wake) {
                 if let Some(previous) = previous {
                     view.carry_status(&previous);
                 }
+                if let Some((control, zoom, focus)) = kept {
+                    view.set_control(control);
+                    (view.zoom, view.focus) = (zoom, focus);
+                }
                 w.view = Some(view);
+                w.route = route;
+                w.far_notice = (route == Route::Far).then_some(now + FAR_NOTICE);
                 w.closed_since = None;
             }
             w.window.request_redraw();
@@ -466,7 +497,7 @@ impl Desk {
             let fullscreen = w.fullscreen();
             if let Some(view) = w.view.as_mut() {
                 let cursor = if w.pointer_in { w.cursor } else { (-1.0, -1.0) };
-                remote::paint(&mut w.gpu, &mut w.ui, view, TEXTURE, (0.0,0.0,ww,wh), Surface::Window(id), cursor, fullscreen, w.input_feedback.enabled);
+                remote::paint(&mut w.gpu, &mut w.ui, view, TEXTURE, (0.0,0.0,ww,wh), Surface::Window(id), cursor, fullscreen, w.input_feedback.enabled, (w.route == Route::Far).then_some(w.far_notice.is_some()));
             }
             let back = w.view.as_ref().and_then(|v| v.layout).map(|l| crate::glass::Backdrop { key: TEXTURE, image: l.image, uv: l.uv });
             w.input_feedback.paint(&mut w.gpu, &mut w.ui, wh, back);
